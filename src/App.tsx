@@ -378,7 +378,7 @@ export default function App() {
       ...authProfile,
       role,
     });
-    if (!isAdminRoleForOnboarding(role) && activeNav === 'employees') {
+    if (!isAdminRoleForOnboarding(role) && (activeNav === 'employees' || activeNav === 'permissions')) {
       setActiveNav('workforceMap');
     }
   };
@@ -1144,26 +1144,28 @@ export default function App() {
                     {locale === 'bn' ? 'এইচআর প্রশাসন ও ক্ষমতা' : 'HR & POWER CONTROL'}
                   </div>
                   <div className="space-y-1">
-                    {/* Role Permission Control Button */}
-                    <button
-                      onClick={() => setActiveNav('permissions')}
-                      className={`w-full px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition ${
-                        activeNav === 'permissions'
-                          ? 'bg-white text-[#000000] shadow-sm relative overflow-hidden pl-4'
-                          : 'text-white/70 hover:text-white hover:bg-white/5'
-                      }`}
-                    >
-                      {activeNav === 'permissions' && (
-                        <div className="absolute left-0 top-0 w-1.5 h-full bg-[#EC1C24]" />
-                      )}
-                      <span className="flex items-center gap-2.5">
-                        <Shield className="w-4 h-4 text-[#EC1C24]" />
-                        <span>{locale === 'bn' ? 'ক্ষমতা বণ্টন (RBAC)' : 'Power Control (RBAC)'}</span>
-                      </span>
-                      <span className="text-[10px] bg-[#EC1C24] text-white px-1.5 py-0.5 rounded-full font-bold">
-                        ৩ স্তর
-                      </span>
-                    </button>
+                    {/* Role Permission Control Button (Admin Only) */}
+                    {isAdminRoleForOnboarding(currentUser.role) && (
+                      <button
+                        onClick={() => setActiveNav('permissions')}
+                        className={`w-full px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition ${
+                          activeNav === 'permissions'
+                            ? 'bg-white text-[#000000] shadow-sm relative overflow-hidden pl-4'
+                            : 'text-white/70 hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        {activeNav === 'permissions' && isAdminRoleForOnboarding(currentUser.role) && (
+                          <div className="absolute left-0 top-0 w-1.5 h-full bg-[#EC1C24]" />
+                        )}
+                        <span className="flex items-center gap-2.5">
+                          <Shield className="w-4 h-4 text-[#EC1C24]" />
+                          <span>{locale === 'bn' ? 'ক্ষমতা বণ্টন (RBAC)' : 'Power Control (RBAC)'}</span>
+                        </span>
+                        <span className="text-[10px] bg-[#EC1C24] text-white px-1.5 py-0.5 rounded-full font-bold">
+                          ADMIN
+                        </span>
+                      </button>
+                    )}
 
                     {isAdminRoleForOnboarding(currentUser.role) && (
                       <button
@@ -1310,9 +1312,11 @@ export default function App() {
                 { id: 'overtime', label: locale === 'bn' ? 'ওভারটাইম' : 'Overtime', icon: Award },
                 { id: 'analytics', label: locale === 'bn' ? 'ড্যাশবোর্ড' : 'Analytics', icon: BarChart3 },
                 ...(isAdminRoleForOnboarding(currentUser.role)
-                  ? [{ id: 'employees', label: locale === 'bn' ? 'অনবোর্ডিং ও ইমপোর্ট' : 'Onboarding', icon: UserPlus }]
+                  ? [
+                      { id: 'employees', label: locale === 'bn' ? 'অনবোর্ডিং ও ইমপোর্ট' : 'Onboarding', icon: UserPlus },
+                      { id: 'permissions', label: locale === 'bn' ? 'ক্ষমতা বণ্টন' : 'RBAC', icon: Shield },
+                    ]
                   : []),
-                { id: 'permissions', label: locale === 'bn' ? 'ক্ষমতা বণ্টন' : 'RBAC', icon: Shield },
               ].map(tab => {
                 const IconComp = tab.icon;
                 const isActive = activeNav === tab.id;
@@ -1364,7 +1368,7 @@ export default function App() {
               )}
 
             {/* ROUTED CONTENT VIEWS */}
-            {activeNav === 'permissions' && (
+            {activeNav === 'permissions' && isAdminRoleForOnboarding(currentUser.role) && (
               <RolePermissionControl
                 permissions={rolePermissions}
                 onUpdatePermissions={handleUpdateRolePermissions}

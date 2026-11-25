@@ -226,22 +226,23 @@ async function startServer() {
     deptNameEn: string;
     portalUrl: string;
   }) {
-    const roleTitle =
+    const roleMeta =
       params.role === 'superAdmin'
-        ? 'Super Admin'
+        ? { title: 'Super Admin', badgeBg: '#EC1C24', badgeText: '#FFFFFF', accessNote: 'Full System Administration, RBAC Control & All Views' }
         : ['hrManager', 'hrExecutive'].includes(params.role)
-          ? 'Admin (HR Management)'
+          ? { title: 'Admin (HR Management)', badgeBg: '#EC1C24', badgeText: '#FFFFFF', accessNote: 'HR Administration, Onboarding, Approvals & Reports' }
           : ['hod', 'supervisor'].includes(params.role)
-            ? 'HOD (Head of Department)'
-            : 'Employee';
+            ? { title: 'HOD (Head of Department)', badgeBg: '#EA580C', badgeText: '#FFFFFF', accessNote: 'Departmental Supervision, Leave & Late Approvals' }
+            : { title: 'Employee', badgeBg: '#0F172A', badgeText: '#FFFFFF', accessNote: 'Personal Attendance, Leave Requests & Self-Service Portal' };
 
+    const roleTitle = roleMeta.title;
     const subject = `Charu Ceramic Industries Ltd. — Your ${roleTitle} Portal Credentials`;
     const textSummary = [
       `CHARU CERAMIC INDUSTRIES LTD.`,
-      `Smart HCM & Attendance Portal`,
+      `Smart HCM & Biometric Attendance Platform`,
       ``,
-      `Dear ${params.nameEn} (${params.nameBn}),`,
-      `Your account has been created with the following role and credentials:`,
+      `Dear ${params.nameEn}${params.nameBn && params.nameBn !== params.nameEn ? ` (${params.nameBn})` : ''},`,
+      `Your official Charu HCM account has been provisioned by System Administration.`,
       ``,
       `Assigned Role : ${roleTitle}`,
       `Employee ID   : ${params.empId}`,
@@ -250,33 +251,111 @@ async function startServer() {
       `Password      : ${params.password}`,
       `Portal URL    : ${params.portalUrl}`,
       ``,
+      `Access Scope  : ${roleMeta.accessNote}`,
+      ``,
       `Please sign in and keep your credentials confidential.`,
       `Regards,`,
-      `System Administration — Charu Ceramic Industries Ltd.`,
+      `Human Capital Management — Charu Ceramic Industries Ltd.`,
     ].join('\n');
 
     const html = `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#0d0d0d;color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #2b2b2b;">
-        <div style="background:#EC1C24;padding:20px 24px;">
-          <h1 style="margin:0;font-size:18px;letter-spacing:1px;color:#ffffff;">CHARU CERAMIC INDUSTRIES LTD.</h1>
-          <p style="margin:4px 0 0;font-size:12px;color:#ffe4e6;">Smart HCM & Biometric Attendance Portal</p>
-        </div>
-        <div style="padding:24px;">
-          <p style="font-size:14px;margin-top:0;">Dear <strong>${params.nameEn}</strong> (${params.nameBn}),</p>
-          <p style="font-size:13px;color:#d4d4d8;">Your official Charu HCM account has been provisioned by Administration based on your assigned role:</p>
-          <div style="background:#18181b;border:1px solid #3f3f46;border-radius:12px;padding:16px;margin:16px 0;">
-            <table style="width:100%;font-size:13px;border-collapse:collapse;">
-              <tr><td style="padding:6px 0;color:#a1a1aa;">Assigned Role</td><td style="padding:6px 0;font-weight:bold;color:#FF6B57;">${roleTitle}</td></tr>
-              <tr><td style="padding:6px 0;color:#a1a1aa;">Employee ID</td><td style="padding:6px 0;font-weight:bold;color:#ffffff;">${params.empId}</td></tr>
-              <tr><td style="padding:6px 0;color:#a1a1aa;">Department</td><td style="padding:6px 0;color:#ffffff;">${params.deptNameEn}</td></tr>
-              <tr><td style="padding:6px 0;color:#a1a1aa;">Login Email</td><td style="padding:6px 0;font-weight:bold;color:#ffffff;">${params.loginEmail}</td></tr>
-              <tr><td style="padding:6px 0;color:#a1a1aa;">Password</td><td style="padding:6px 0;font-weight:bold;color:#4ade80;">${params.password}</td></tr>
-            </table>
-          </div>
-          <a href="${params.portalUrl}" style="display:inline-block;background:#EC1C24;color:#ffffff;text-decoration:none;font-weight:bold;font-size:13px;padding:12px 20px;border-radius:10px;">Sign In to Charu HCM</a>
-          <p style="font-size:11px;color:#71717a;margin-top:20px;">This is an automated system credential notice from Charu Ceramic Industries Ltd.</p>
-        </div>
-      </div>
+      <!DOCTYPE html>
+      <html>
+      <body style="margin:0;padding:0;background-color:#F4EFEA;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1F1617;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4EFEA;padding:32px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #E5DDD5;box-shadow:0 12px 32px rgba(0,0,0,0.08);">
+                <!-- Top Brand Header -->
+                <tr>
+                  <td style="background:#0D0D0D;padding:24px 28px;border-bottom:4px solid #EC1C24;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td>
+                          <div style="display:inline-block;background:#EC1C24;color:#FFFFFF;font-weight:900;font-size:13px;letter-spacing:1.5px;padding:6px 12px;border-radius:8px;">CHARU HR</div>
+                          <h1 style="margin:12px 0 2px;font-size:20px;font-weight:800;letter-spacing:0.6px;color:#FFFFFF;">CHARU CERAMIC INDUSTRIES LTD.</h1>
+                          <p style="margin:0;font-size:12px;color:#A1A1AA;">Stylish Living • Smart HCM &amp; Biometric Attendance Portal</p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <!-- Greeting & Role Badge -->
+                <tr>
+                  <td style="padding:28px 28px 12px;">
+                    <p style="margin:0 0 10px;font-size:15px;color:#1F1617;">
+                      Dear <strong>${params.nameEn}</strong>${params.nameBn && params.nameBn !== params.nameEn ? ` <span style="color:#6B5B5D;">(${params.nameBn})</span>` : ''},
+                    </p>
+                    <p style="margin:0 0 18px;font-size:13.5px;line-height:1.6;color:#4B3F40;">
+                      Welcome to the <strong>Charu Ceramic Industries Ltd.</strong> Human Capital Management system. Your account has been configured by Administration with the following role and login credentials:
+                    </p>
+                    <div style="margin-bottom:18px;">
+                      <span style="display:inline-block;background:${roleMeta.badgeBg};color:${roleMeta.badgeText};font-size:12px;font-weight:800;letter-spacing:0.5px;padding:6px 14px;border-radius:999px;text-transform:uppercase;">
+                        Role: ${roleTitle}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- Credentials Card -->
+                <tr>
+                  <td style="padding:0 28px 20px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#FAF7F4;border:1px solid #E8DFD7;border-radius:14px;padding:6px 18px;">
+                      <tr>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:12px;color:#78686A;width:38%;">Employee ID</td>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:13px;font-weight:700;color:#1F1617;">${params.empId}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:12px;color:#78686A;">Department</td>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:13px;font-weight:600;color:#1F1617;">${params.deptNameEn}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:12px;color:#78686A;">Access Scope</td>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:12px;font-weight:600;color:#4B3F40;">${roleMeta.accessNote}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:12px;color:#78686A;">Login Email</td>
+                        <td style="padding:10px 0;border-bottom:1px solid #EDE5DD;font-size:13px;font-weight:700;color:#0F172A;">${params.loginEmail}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:12px 0;font-size:12px;color:#78686A;">Password</td>
+                        <td style="padding:12px 0;">
+                          <span style="display:inline-block;background:#0D0D0D;color:#4ADE80;font-family:'Courier New',monospace;font-size:14px;font-weight:800;letter-spacing:0.8px;padding:6px 12px;border-radius:8px;">
+                            ${params.password}
+                          </span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <!-- CTA Button -->
+                <tr>
+                  <td style="padding:4px 28px 26px;" align="left">
+                    <a href="${params.portalUrl}" style="display:inline-block;background:#EC1C24;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:13.5px;padding:13px 26px;border-radius:10px;box-shadow:0 6px 16px rgba(236,28,36,0.28);">
+                      Sign In to Charu HCM Portal &rarr;
+                    </a>
+                  </td>
+                </tr>
+
+                <!-- Security Notice & Footer -->
+                <tr>
+                  <td style="background:#FAF7F4;padding:16px 28px;border-top:1px solid #EDE5DD;">
+                    <p style="margin:0 0 6px;font-size:11.5px;color:#6B5B5D;">
+                      <strong>Security Note:</strong> Please keep these login credentials confidential and do not share them with unauthorized personnel.
+                    </p>
+                    <p style="margin:0;font-size:11px;color:#9A8C8E;">
+                      &copy; ${new Date().getFullYear()} Charu Ceramic Industries Ltd. • Human Capital Management System
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
     `;
 
     const mailtoUrl = `mailto:${encodeURIComponent(params.toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(textSummary)}`;
