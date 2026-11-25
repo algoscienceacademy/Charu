@@ -270,14 +270,18 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
       if (res.emailDispatch) setLastEmailDispatch(res.emailDispatch);
       resetForm();
       setStatusMsg({
-        type: 'ok',
+        type: res.emailDispatch && !res.emailDispatch.sent ? 'err' : 'ok',
         text: res.emailDispatch?.sent
           ? isBn
             ? `ইউজার আপডেট হয়েছে এবং ${res.emailDispatch.to} এ চারু সিরামিক ইন্ডাস্ট্রিজের ইমেইল পাঠানো হয়েছে!`
             : `User updated and Charu Ceramic Industries email sent to ${res.emailDispatch.to}!`
-          : isBn
-            ? 'ইউজার সফলভাবে আপডেট হয়েছে!'
-            : 'User updated successfully!',
+          : res.emailDispatch && !res.emailDispatch.sent
+            ? isBn
+              ? `ইউজার আপডেট হয়েছে, কিন্তু ইমেইল যায়নি (${res.emailDispatch.reason})`
+              : `User updated, but email failed: ${res.emailDispatch.reason}`
+            : isBn
+              ? 'ইউজার সফলভাবে আপডেট হয়েছে!'
+              : 'User updated successfully!',
       });
       loadUsers();
       return;
@@ -309,14 +313,18 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
 
     resetForm();
     setStatusMsg({
-      type: 'ok',
+      type: sendEmail && res.emailDispatch && !res.emailDispatch.sent ? 'err' : 'ok',
       text: res.emailDispatch?.sent
         ? isBn
           ? `ইউজার তৈরি হয়েছে এবং ${res.emailDispatch.to} এ চারু সিরামিক ইন্ডাস্ট্রিজ লিমিটেডের পাসওয়ার্ড ইমেইল পাঠানো হয়েছে!`
           : `User created and Charu Ceramic Industries Ltd. credential email sent to ${res.emailDispatch.to}!`
-        : isBn
-          ? 'নতুন ইউজার ও রোল সফলভাবে তৈরি হয়েছে!'
-          : 'New Supabase Auth user & role created!',
+        : sendEmail && res.emailDispatch && !res.emailDispatch.sent
+          ? isBn
+            ? `ইউজার তৈরি হয়েছে, কিন্তু ইমেইল যায়নি: ${res.emailDispatch.reason}`
+            : `User created, but email failed: ${res.emailDispatch.reason}`
+          : isBn
+            ? 'নতুন ইউজার ও রোল সফলভাবে তৈরি হয়েছে!'
+            : 'New Supabase Auth user & role created!',
     });
     loadUsers();
   };

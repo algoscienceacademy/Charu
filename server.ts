@@ -392,20 +392,41 @@ async function startServer() {
     if (!cfg.host || !cfg.user || !cfg.pass) {
       return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
     }
+    const recipients = String(toEmail || '')
+      .split(/[,;\s]+/)
+      .map(s => s.trim())
+      .filter(s => s.includes('@'));
+    if (recipients.length === 0) {
+      return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
+    }
     const transporter = nodemailer.createTransport({
       host: cfg.host,
       port: cfg.port,
       secure: cfg.port === 465,
       auth: { user: cfg.user, pass: cfg.pass },
     });
-    await transporter.sendMail({
-      from: cfg.from || `"Charu Ceramic Industries Ltd." <${cfg.user}>`,
-      to: toEmail,
+    const cleanFrom =
+      cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')
+        ? `"${cfg.from.split('<')[0].trim()}" <${cfg.from.split('<')[1]}`
+        : cfg.from || `"Charu Ceramic Industries Ltd." <${cfg.user}>`;
+
+    const info = await transporter.sendMail({
+      from: cleanFrom,
+      replyTo: cfg.user,
+      to: recipients.join(', '),
       subject,
       text,
       html,
     });
-    return { sent: true };
+    const accepted = Array.isArray(info.accepted) ? info.accepted : [];
+    const rejected = Array.isArray(info.rejected) ? info.rejected : [];
+    if (accepted.length === 0) {
+      return {
+        sent: false,
+        reason: rejected.length > 0 ? `Rejected by mail server: ${rejected.join(', ')}` : 'MAIL_REJECTED',
+      };
+    }
+    return { sent: true, messageId: info.messageId, accepted, rejected };
   }
 
   // SMTP Settings Endpoints
