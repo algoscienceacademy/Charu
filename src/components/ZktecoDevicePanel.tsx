@@ -1,0 +1,725 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Charu HCM — Live ZKTeco Biometric ADMS Cloud Server & Local LAN Bridge Panel
+ * Pre-configured with the user's real ZKTeco machine hardware setup:
+ *   - Ethernet IPv4: 192.168.3.205 | Subnet: 255.255.255.0 | Gateway: 192.168.3.1 | DNS: 8.8.8.8
+ *   - Device ID: 1 | TCP Port: 4370 | Serial: No Using (115200) | Mode: ADMS
+ */
+
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Cpu,
+  Wifi,
+  CheckCircle2,
+  AlertTriangle,
+  Copy,
+  Check,
+  Download,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Server,
+  Save,
+  Radio,
+  Fingerprint,
+  Activity,
+} from 'lucide-react';
+import { Locale } from '../types';
+import {
+  DEFAULT_USER_ZKTECO_CONFIG,
+  ZktecoDeviceConfig,
+  ZktecoLivePunch,
+  ZktecoConnectedDevice,
+  ZktecoNetworkDiagnosis,
+  analyzeZktecoNetworkReadiness,
+} from '../utils/zktecoProtocol';
+
+interface ZktecoStatusPayload {
+  ok: boolean;
+  config: ZktecoDeviceConfig;
+  diagnosis: ZktecoNetworkDiagnosis;
+  cloudConnection: {
+    baseUrl: string;
+    domain: string;
+    httpsPort: number;
+    admsEndpoint: string;
+    bridgeIngestEndpoint: string;
+    bridgeSecretConfigured: boolean;
+  };
+  hasOnlineDevice: boolean;
+  connectedDevices: ZktecoConnectedDevice[];
+  livePunches: ZktecoLivePunch[];
+  totalStoredPunches: number;
+  serverTime: string;
+}
+
+interface ZktecoDevicePanelProps {
+  locale: Locale;
+  onLivePunchesSynced?: (punches: ZktecoLivePunch[]) => void;
+}
+
+export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
+  locale,
+  onLivePunchesSynced,
+}) => {
+  const [statusData, setStatusData] = useState<ZktecoStatusPayload | null>(null);
+  const [formConfig, setFormConfig] = useState<ZktecoDeviceConfig>(DEFAULT_USER_ZKTECO_CONFIG);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [testing, setTesting] = useState<boolean>(false);
+  const [testPin, setTestPin] = useState<string>('1001');
+  const [testVerifyMode, setTestVerifyMode] = useState<number>(15);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [bannerMsg, setBannerMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  const fetchStatus = useCallback(async (syncForm = false) => {
+    try {
+      const res = await fetch('/api/zkteco/status');
+      if (!res.ok) return;
+      const data: ZktecoStatusPayload = await res.json();
+      setStatusData(data);
+      if (syncForm && data.config) {
+        setFormConfig(data.config);
+      }
+      if (onLivePunchesSynced && Array.isArray(data.livePunches)) {
+        onLivePunchesSynced(data.livePunches);
+      }
+    } catch {
+      // ignore transient poll error
+    } finally {
+      setLoading(false);
+    }
+  }, [onLivePunchesSynced]);
+
+  useEffect(() => {
+    fetchStatus(true);
+    const interval = setInterval(() => {
+      fetchStatus(false);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [fetchStatus]);
+
+  const handleCopy = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch('/api/zkteco/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formConfig),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setBannerMsg({
+          type: 'success',
+          text:
+            locale === 'bn'
+              ? 'জেডকেটেকো মেশিনের আইপি ও কনফিগারেশন সফলভাবে সার্ভারে সংরক্ষিত হয়েছে।'
+              : 'ZKTeco device IP and configuration saved on the server.',
+        });
+        await fetchStatus(true);
+      } else {
+        setBannerMsg({
+          type: 'error',
+          text: data.error || 'Failed to save configuration.',
+        });
+      }
+    } catch {
+      setBannerMsg({
+        type: 'error',
+        text: locale === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে।' : 'Server connection error.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSendTestPunch = async () => {
+    setTesting(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch('/api/zkteco/test-punch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: testPin,
+          verifyCode: testVerifyMode,
+          statusCode: 0,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setBannerMsg({
+          type: 'success',
+          text:
+            locale === 'bn'
+              ? `ADMS টেস্ট পাঞ্চ সফলভাবে রিসিভ হয়েছে! (PIN: #${testPin} → /iclock/cdata পার্সার সক্রিয়)`
+              : `ADMS test punch received successfully! (PIN: #${testPin} → /iclock/cdata parser active)`,
+        });
+        await fetchStatus(false);
+      }
+    } catch {
+      setBannerMsg({
+        type: 'error',
+        text: locale === 'bn' ? 'টেস্ট পাঞ্চ পাঠাতে ব্যর্থ হয়েছে।' : 'Failed to send test punch.',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const detectedDomain =
+    statusData?.cloudConnection?.domain ||
+    (typeof window !== 'undefined' ? window.location.host : 'ais-pre-7hrrgzbejnv6nj6iw44pfk-433233810347.asia-east1.run.app');
+  const admsEndpoint =
+    statusData?.cloudConnection?.admsEndpoint || `https://${detectedDomain}/iclock/cdata`;
+  const diagnosis = statusData?.diagnosis || analyzeZktecoNetworkReadiness(formConfig);
+  const livePunches = statusData?.livePunches || [];
+  const connectedDevices = statusData?.connectedDevices || [];
+
+  return (
+    <div className="space-y-6">
+      {/* TOP LIVE ADMS SERVER HEADER */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#0A251D] via-[#10382C] to-[#0E1113] text-white p-6 border-2 border-emerald-500/35 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0">
+              <Cpu className="w-7 h-7" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-black">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                  <span>ADMS CLOUD SERVER ACTIVE (/iclock/cdata)</span>
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-amber-300 text-xs font-extrabold">
+                  Device IP: {formConfig.ipAddress} · Port: {formConfig.tcpPort} · ID: {formConfig.deviceId}
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-white">
+                {locale === 'bn'
+                  ? 'জেডকেটেকো বায়োমেট্রিক মেশিন কানেকশন ও ADMS লাইভ সার্ভার'
+                  : 'ZKTeco Biometric Machine & Live ADMS Push Server'}
+              </h2>
+              <p className="text-xs sm:text-sm font-semibold text-emerald-100/90 mt-1">
+                {locale === 'bn'
+                  ? 'আপনার মেশিনের (192.168.3.205, Gateway 192.168.3.1, DNS 8.8.8.8, ADMS Mode) সকল তথ্য অনুযায়ী ব্যাকএন্ড সার্ভার প্রস্তুত করা হয়েছে।'
+                  : 'Backend ADMS server pre-configured from your machine settings (192.168.3.205, Gateway 192.168.3.1, DNS 8.8.8.8, ADMS Mode).'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center">
+            <button
+              type="button"
+              onClick={() => fetchStatus(false)}
+              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-extrabold flex items-center gap-2 transition"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>{locale === 'bn' ? 'স্ট্যাটাস রিফ্রেশ' : 'Refresh Status'}</span>
+            </button>
+
+            <a
+              href="/api/zkteco/bridge-script"
+              download="zkteco-charu-bridge.mjs"
+              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E16] text-xs font-black flex items-center gap-2 shadow-md transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>{locale === 'bn' ? 'লোকাল পিসি ব্রিজ ডাউনলোড (.mjs)' : 'Download LAN Bridge (.mjs)'}</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Network Diagnosis Alert Box */}
+        <div
+          className={`mt-5 p-4 rounded-2xl border-2 flex items-start gap-3 ${
+            diagnosis.hasSubnetMismatch
+              ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+              : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100'
+          }`}
+        >
+          {diagnosis.hasSubnetMismatch ? (
+            <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+          )}
+          <div className="text-xs sm:text-sm space-y-1">
+            <div className="font-black text-white">
+              {locale === 'bn' ? diagnosis.summaryBn : diagnosis.summaryEn}
+            </div>
+            <div className="font-semibold opacity-95">
+              {locale === 'bn' ? diagnosis.recommendedActionBn : diagnosis.recommendedActionEn}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Feedback Banner */}
+      {bannerMsg && (
+        <div
+          className={`p-4 rounded-2xl border-2 text-sm font-extrabold flex items-center gap-2.5 ${
+            bannerMsg.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-rose-50 border-rose-300 text-rose-900'
+          }`}
+        >
+          {bannerMsg.type === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+          )}
+          <span>{bannerMsg.text}</span>
+        </div>
+      )}
+
+      {/* 2 CONNECTION METHODS SIDE BY SIDE */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* METHOD 1: DIRECT CLOUD ADMS (ZERO PC NEEDED) */}
+        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#EC1C24] text-white flex items-center justify-center font-black">
+                ১
+              </div>
+              <div>
+                <h3 className="text-base font-black text-[#1E1314]">
+                  {locale === 'bn'
+                    ? 'পদ্ধতি ১: সরাসরি মেশিন থেকে ক্লাউড ADMS (কোনো পিসি লাগবে না)'
+                    : 'Method 1: Direct Machine-to-Cloud ADMS (Zero PC Needed)'}
+                </h3>
+                <p className="text-xs font-bold text-[#5E4D4E]">
+                  {locale === 'bn'
+                    ? 'আপনার ZKTeco মেশিনের স্ক্রিনে নিচের ৪টি মান বসালেই সরাসরি হাজিরা আসবে'
+                    : 'Enter these exact 4 settings on your ZKTeco device screen'}
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
+              সুপারিশকৃত
+            </span>
+          </div>
+
+          <div className="space-y-3 text-sm">
+            <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#5E4D4E]">
+                  ১. PC Connection → HTTPS
+                </div>
+                <div className="text-base font-black text-emerald-700 mt-0.5">
+                  ON (চালু করুন)
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                HTTPS: ON
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#5E4D4E]">
+                  ২. Cloud Server Settings → Server Mode & Enable Domain Name
+                </div>
+                <div className="text-base font-black text-[#1E1314] mt-0.5">
+                  Server Mode: <span className="text-[#EC1C24]">ADMS</span> · Enable Domain Name:{' '}
+                  <span className="text-emerald-700">ON</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[#FFF8F1] border-2 border-amber-300 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-amber-900">
+                  ৩. Cloud Server Settings → Server Address (Domain)
+                </div>
+                <div className="text-sm font-black text-[#1E1314] mt-0.5 break-all">
+                  {detectedDomain}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy('domain', detectedDomain)}
+                className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-[#1E1314] text-xs font-black flex items-center gap-1 shrink-0"
+              >
+                {copiedKey === 'domain' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'domain' ? 'কপি হয়েছে' : 'কপি'}</span>
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#5E4D4E]">
+                  ৪. Cloud Server Settings → Server Port
+                </div>
+                <div className="text-base font-black text-[#EC1C24] mt-0.5">
+                  443 <span className="text-xs font-bold text-[#5E4D4E]">(আগে 8580 ছিল, HTTPS এর জন্য 443 দিন)</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy('port', '443')}
+                className="px-3 py-1.5 rounded-xl bg-white border border-[#D9CEC5] text-[#1E1314] text-xs font-extrabold flex items-center gap-1"
+              >
+                {copiedKey === 'port' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>443</span>
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 text-xs font-mono break-all flex items-center justify-between gap-2">
+              <span>ADMS Push Endpoint: {admsEndpoint}</span>
+              <button
+                type="button"
+                onClick={() => handleCopy('endpoint', admsEndpoint)}
+                className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white text-[11px] font-sans font-bold shrink-0"
+              >
+                {copiedKey === 'endpoint' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* METHOD 2: LOCAL FACTORY PC BRIDGE (IF FIRMWARE ONLY SUPPORTS PLAIN HTTP) */}
+        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm flex flex-col justify-between space-y-4">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black">
+                  ২
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-[#1E1314]">
+                    {locale === 'bn'
+                      ? 'পদ্ধতি ২: ফ্যাক্টরি পিসি লোকাল ব্রিজ (যদি মেশিনে HTTPS কাজ না করে)'
+                      : 'Method 2: Factory PC Local LAN Bridge (HTTP Fallback)'}
+                  </h3>
+                  <p className="text-xs font-bold text-[#5E4D4E]">
+                    {locale === 'bn'
+                      ? 'পুরনো ফার্মওয়্যারে TLS 1.3 সাপোর্ট না করলে 192.168.3.x নেটওয়ার্কের যেকোনো পিসিতে চালান'
+                      : 'Run on any PC in 192.168.3.x if device firmware rejects Cloud HTTPS'}
+                  </p>
+                </div>
+              </div>
+              <Server className="w-5 h-5 text-blue-600 shrink-0" />
+            </div>
+
+            <ol className="space-y-2.5 text-xs sm:text-sm font-bold text-[#2A1A1B] list-decimal pl-5">
+              <li>
+                ফ্যাক্টরির যেকোনো Windows/Linux পিসিতে (যেটি <span className="text-[#EC1C24]">192.168.3.x</span> রাউটারে কানেক্টেড) নিচের বাটন থেকে{' '}
+                <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">zkteco-charu-bridge.mjs</code> ডাউনলোড করুন।
+              </li>
+              <li>
+                পিসির কমান্ড প্রম্পটে <code className="px-1.5 py-0.5 rounded bg-slate-100">ipconfig</code> লিখে পিসির আইপি দেখুন (যেমন:{' '}
+                <span className="text-blue-700">192.168.3.100</span>)।
+              </li>
+              <li>
+                ZKTeco মেশিনের <span className="text-[#EC1C24]">Cloud Server Settings</span>-এ গিয়ে{' '}
+                <strong>Enable Domain Name = OFF</strong>, <strong>Server Address = ঐ পিসির আইপি (192.168.3.100)</strong> এবং{' '}
+                <strong>Server Port = 8580</strong> দিন।
+              </li>
+              <li>
+                পিসিতে <code className="px-2 py-0.5 rounded bg-slate-900 text-amber-300">node zkteco-charu-bridge.mjs</code> রান করলেই প্রতিটি ফিঙ্গার/ফেস পাঞ্চ রিয়েল-টাইমে এই সফটওয়্যারে চলে আসবে!
+              </li>
+            </ol>
+          </div>
+
+          <div className="pt-3 border-t border-[#EDE4DC] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-[#5E4D4E] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <span>
+                {statusData?.cloudConnection?.bridgeSecretConfigured
+                  ? 'ZKTECO_BRIDGE_SECRET সক্রিয় (সুরক্ষিত)'
+                  : 'সরাসরি রেডি (ঐচ্ছিক সিক্রেট .env এ দেওয়া যাবে)'}
+              </span>
+            </div>
+            <a
+              href="/api/zkteco/bridge-script"
+              download="zkteco-charu-bridge.mjs"
+              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black flex items-center gap-2 shadow-sm transition"
+            >
+              <Download className="w-4 h-4" />
+              <span>ব্রিজ স্ক্রিপ্ট ডাউনলোড করুন</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* SAVED HARDWARE PARAMETERS (FROM USER'S 5 PHOTOS) */}
+      <form
+        onSubmit={handleSaveConfig}
+        className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EDE4DC] pb-3">
+          <div className="flex items-center gap-2.5">
+            <Wifi className="w-5 h-5 text-[#EC1C24]" />
+            <div>
+              <h3 className="text-base font-black text-[#1E1314]">
+                {locale === 'bn'
+                  ? 'সংরক্ষিত জেডকেটেকো হার্ডওয়্যার কনফিগারেশন (আপনার মেশিনের ছবি অনুযায়ী সেট করা)'
+                  : 'Saved ZKTeco Hardware Configuration (Pre-loaded from Your Device)'}
+              </h3>
+              <p className="text-xs font-bold text-[#5E4D4E]">
+                Serial Comm: {formConfig.serialPort} · Baudrate: {formConfig.baudrate} · TimeZone: Asia/Dhaka (UTC+6)
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-5 py-2.5 rounded-xl bg-[#EC1C24] hover:bg-[#C4141B] text-white text-xs font-black flex items-center gap-2 shadow-sm transition self-start sm:self-center"
+          >
+            <Save className="w-4 h-4" />
+            <span>{saving ? 'সেভ হচ্ছে...' : 'কনফিগারেশন আপডেট করুন'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              মেশিন ইথারনেট IP (IPv4)
+            </label>
+            <input
+              type="text"
+              value={formConfig.ipAddress}
+              onChange={e => setFormConfig({ ...formConfig, ipAddress: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-black text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              Subnet Mask
+            </label>
+            <input
+              type="text"
+              value={formConfig.subnetMask}
+              onChange={e => setFormConfig({ ...formConfig, subnetMask: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              Gateway IP
+            </label>
+            <input
+              type="text"
+              value={formConfig.gateway}
+              onChange={e => setFormConfig({ ...formConfig, gateway: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              DNS Server
+            </label>
+            <input
+              type="text"
+              value={formConfig.dns}
+              onChange={e => setFormConfig({ ...formConfig, dns: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              Device ID (PC Connection)
+            </label>
+            <input
+              type="number"
+              value={formConfig.deviceId}
+              onChange={e => setFormConfig({ ...formConfig, deviceId: Number(e.target.value) })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              TCP COMM Port
+            </label>
+            <input
+              type="number"
+              value={formConfig.tcpPort}
+              onChange={e => setFormConfig({ ...formConfig, tcpPort: Number(e.target.value) })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              মেশিনে বর্তমানে থাকা Cloud Server IP
+            </label>
+            <input
+              type="text"
+              value={formConfig.currentCloudServerAddress}
+              onChange={e =>
+                setFormConfig({ ...formConfig, currentCloudServerAddress: e.target.value })
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              Device Serial Number (SN)
+            </label>
+            <input
+              type="text"
+              value={formConfig.serialNumber}
+              onChange={e => setFormConfig({ ...formConfig, serialNumber: e.target.value })}
+              placeholder="প্রথম কানেকশনে অটো ডিটেক্ট হবে"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314]"
+            />
+          </div>
+        </div>
+      </form>
+
+      {/* LIVE ADMS HEARTBEAT & REAL-TIME PUNCH STREAM MONITOR */}
+      <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#EDE4DC] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <Activity className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base sm:text-lg font-black text-[#1E1314]">
+                {locale === 'bn'
+                  ? 'লাইভ ADMS হার্টবিট ও রিয়েল-টাইম পাঞ্চ মনিটর'
+                  : 'Live ADMS Device Heartbeat & Real-Time Punch Stream'}
+              </h3>
+              <p className="text-xs font-bold text-[#5E4D4E]">
+                {locale === 'bn'
+                  ? 'মেশিন কানেক্ট হলে প্রতি ১০ সেকেন্ডে হার্টবিট এবং প্রতিটি ফিঙ্গার/ফেস পাঞ্চ সাথে সাথে এখানে জমা হবে'
+                  : 'Auto-refreshes every 5s. Incoming ZKTeco ATTLOG punches appear here immediately.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Instant Pipeline Test Controls */}
+          <div className="flex flex-wrap items-center gap-2 bg-[#FBF6F2] p-2 rounded-2xl border border-[#E6DCD2]">
+            <input
+              type="text"
+              value={testPin}
+              onChange={e => setTestPin(e.target.value)}
+              placeholder="Emp ID (e.g. 1001)"
+              className="w-28 px-3 py-1.5 rounded-xl bg-white border border-[#D9CEC5] text-xs font-black text-[#1E1314]"
+            />
+            <select
+              value={testVerifyMode}
+              onChange={e => setTestVerifyMode(Number(e.target.value))}
+              className="px-2.5 py-1.5 rounded-xl bg-white border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
+            >
+              <option value={15}>Face (15)</option>
+              <option value={1}>Fingerprint (1)</option>
+              <option value={4}>RFID Card (4)</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleSendTestPunch}
+              disabled={testing}
+              className="px-3.5 py-1.5 rounded-xl bg-[#1E1314] hover:bg-[#EC1C24] text-white text-xs font-black flex items-center gap-1.5 transition"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{testing ? 'পাঠানো হচ্ছে...' : 'টেস্ট ADMS পাঞ্চ'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Connected Hardware Devices List */}
+        {connectedDevices.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {connectedDevices.map(dev => (
+              <div
+                key={dev.sn}
+                className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <Radio className="w-5 h-5 text-emerald-600 animate-pulse" />
+                  <div>
+                    <div className="text-sm font-black text-emerald-950">SN: {dev.sn}</div>
+                    <div className="text-xs font-bold text-emerald-800">
+                      {dev.protocol} · IP: {dev.remoteIp || formConfig.ipAddress}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-black text-emerald-700">
+                    {dev.totalPunchesReceived} পাঞ্চ
+                  </div>
+                  <div className="text-[11px] font-bold text-emerald-900/70">
+                    {new Date(dev.lastHeartbeatAt).toLocaleTimeString()}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Live Punches Table */}
+        {livePunches.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-[#FBF6F2] border border-dashed border-[#D9CEC5] text-center space-y-2">
+            <Fingerprint className="w-9 h-9 text-[#8C7B7C] mx-auto" />
+            <div className="text-sm font-black text-[#1E1314]">
+              {locale === 'bn'
+                ? 'মেশিনের প্রথম পাঞ্চের জন্য সার্ভার প্রস্তুত ও অপেক্ষমাণ...'
+                : 'ADMS Server Ready & Listening for Incoming ZKTeco Punches...'}
+            </div>
+            <p className="text-xs font-bold text-[#5E4D4E] max-w-md mx-auto">
+              {locale === 'bn'
+                ? 'উপরের "টেস্ট ADMS পাঞ্চ" বাটনে ক্লিক করে এখনই সার্ভার পাইপলাইন যাচাই করুন, অথবা মেশিনে উপরের ডোমেইন/ব্রিজ সেটআপ করে ফিঙ্গার/ফেস পাঞ্চ দিন।'
+                : 'Click "Test ADMS Punch" above to verify the ingestion pipeline immediately, or configure your ZKTeco device to begin live syncing.'}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-[#E6DCD2] rounded-2xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#FBF6F2] text-[#5E4D4E] font-black border-b border-[#E6DCD2]">
+                <tr>
+                  <th className="p-3">এমপ্লয়ি আইডি (PIN)</th>
+                  <th className="p-3">পাঞ্চের সময় (UTC+6)</th>
+                  <th className="p-3">ধরণ (Status)</th>
+                  <th className="p-3">ভেরিফাই মোড</th>
+                  <th className="p-3">মেশিন SN</th>
+                  <th className="p-3">সোর্স</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EDE4DC]">
+                {livePunches.slice(0, 25).map(p => (
+                  <tr key={p.id} className="hover:bg-[#FBF6F2]/60">
+                    <td className="p-3 font-black text-[#EC1C24]">#{p.pin}</td>
+                    <td className="p-3 font-extrabold text-[#1E1314] whitespace-nowrap">
+                      {p.punchTime}
+                    </td>
+                    <td className="p-3 font-bold text-emerald-700">{p.statusLabelBn}</td>
+                    <td className="p-3 font-bold text-[#1E1314]">{p.verifyLabelBn}</td>
+                    <td className="p-3 font-mono text-[#5E4D4E]">{p.sn}</td>
+                    <td className="p-3">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
+                        {p.source === 'ADMS_CLOUD_PUSH'
+                          ? 'ডিরেক্ট ADMS'
+                          : p.source === 'LAN_BRIDGE_PUSH'
+                          ? 'লোকাল ব্রিজ'
+                          : 'ডায়াগনস্টিক টেস্ট'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
