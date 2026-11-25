@@ -39,11 +39,13 @@ import {
 import { Locale, Role } from '../types';
 import { toBanglaDigits, formatLocalizedNumber } from '../data/translations';
 import { MasterOrgSettings } from './MasterOrgSettings';
+import { SupabaseUserManager } from './SupabaseUserManager';
 
 interface RolePermissionControlProps {
   permissions: RolePermissionMap;
   onUpdatePermissions: (updated: RolePermissionMap) => void;
   currentRole: Role;
+  currentUid?: string;
   onSwitchRole: (role: Role) => void;
   locale: Locale;
 }
@@ -52,6 +54,7 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
   permissions,
   onUpdatePermissions,
   currentRole,
+  currentUid,
   onSwitchRole,
   locale,
 }) => {
@@ -535,6 +538,9 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
           );
         })}
       </div>
+
+      {/* Supabase Auth Users & Role Assignment */}
+      <SupabaseUserManager locale={locale} currentUid={currentUid} />
 
       {/* Sticky Bottom Summary Bar */}
       <div className="bg-[#0D0D0D] text-white p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">

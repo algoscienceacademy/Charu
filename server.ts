@@ -9,13 +9,14 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import pg from 'pg';
+import nodemailer from 'nodemailer';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import {
   CitizenIdentityRecord,
   IdentityDocType,
-  PRESET_CITIZEN_RECORDS,
   lookupCitizenByNidOrBrn,
   normalizeIdentityNumber,
   normalizeDateOfBirth,
@@ -39,8 +40,14 @@ import {
 dotenv.config();
 
 const PORT = 3000;
-const REGISTRY_FILE = path.resolve(process.cwd(), '.verified_citizens_registry.json');
-const ZKTECO_STATE_FILE = path.resolve(process.cwd(), '.zkteco_state.json');
+const DATABASE_URL =
+  process.env.DATABASE_URL ||
+  'postgresql://postgres.xalokzyyktudlcruiqmi:Features1514849747@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres';
+
+const pgPool = new pg.Pool({
+  connectionString: DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+});
 
 interface ZktecoPersistentState {
   config: ZktecoDeviceConfig;
@@ -48,18 +55,16 @@ interface ZktecoPersistentState {
   livePunches: ZktecoLivePunch[];
 }
 
-function loadZktecoState(): ZktecoPersistentState {
+async function loadZktecoState(): Promise<ZktecoPersistentState> {
   try {
-    if (fs.existsSync(ZKTECO_STATE_FILE)) {
-      const raw = fs.readFileSync(ZKTECO_STATE_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.config) {
-        return {
-          config: { ...DEFAULT_USER_ZKTECO_CONFIG, ...parsed.config },
-          connectedDevices: parsed.connectedDevices || {},
-          livePunches: Array.isArray(parsed.livePunches) ? parsed.livePunches : [],
-        };
-      }
+    const res = await pgPool.query('SELECT config, connected_devices, live_punches FROM public.zkteco_state WHERE id = $1', ['default']);
+    if (res.rows[0]) {
+      const row = res.rows[0];
+      return {
+        config: { ...DEFAULT_USER_ZKTECO_CONFIG, ...(row.config || {}) },
+        connectedDevices: row.connected_devices || {},
+        livePunches: Array.isArray(row.live_punches) ? row.live_punches : [],
+      };
     }
   } catch {
     // ignore read error
@@ -72,11 +77,18 @@ function loadZktecoState(): ZktecoPersistentState {
 }
 
 function saveZktecoState(state: ZktecoPersistentState) {
-  try {
-    fs.writeFileSync(ZKTECO_STATE_FILE, JSON.stringify(state, null, 2), 'utf-8');
-  } catch {
-    // ignore write error
-  }
+  pgPool
+    .query(
+      `INSERT INTO public.zkteco_state (id, config, connected_devices, live_punches, updated_at)
+       VALUES ('default', $1::jsonb, $2::jsonb, $3::jsonb, now())
+       ON CONFLICT (id) DO UPDATE SET
+         config = EXCLUDED.config,
+         connected_devices = EXCLUDED.connected_devices,
+         live_punches = EXCLUDED.live_punches,
+         updated_at = now()`,
+      [JSON.stringify(state.config), JSON.stringify(state.connectedDevices), JSON.stringify(state.livePunches)]
+    )
+    .catch(() => {});
 }
 
 function verifyBridgeSecret(providedHeader: string | undefined): boolean {
@@ -90,30 +102,42 @@ function verifyBridgeSecret(providedHeader: string | undefined): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-// Load persistent verified citizen registry
-function loadVerifiedRegistry(): CitizenIdentityRecord[] {
+// Load persistent verified citizen registry from Supabase PostgreSQL
+async function loadVerifiedRegistry(): Promise<CitizenIdentityRecord[]> {
   try {
-    if (fs.existsSync(REGISTRY_FILE)) {
-      const raw = fs.readFileSync(REGISTRY_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+    const res = await pgPool.query('SELECT record FROM public.verified_citizens ORDER BY created_at DESC');
+    if (res.rows.length > 0) {
+      return res.rows.map(r => r.record as CitizenIdentityRecord);
     }
   } catch {
     // ignore read error
   }
-  return [...PRESET_CITIZEN_RECORDS];
+  return [];
 }
 
-function saveVerifiedRegistry(records: CitizenIdentityRecord[]) {
-  try {
-    fs.writeFileSync(REGISTRY_FILE, JSON.stringify(records, null, 2), 'utf-8');
-  } catch {
-    // ignore write error
-  }
+function saveVerifiedCitizen(record: CitizenIdentityRecord) {
+  pgPool
+    .query(
+      `INSERT INTO public.verified_citizens (id_number, doc_type, record)
+       VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (id_number) DO UPDATE SET record = EXCLUDED.record`,
+      [record.idNumber, record.docType || 'nid', JSON.stringify(record)]
+    )
+    .catch(() => {});
 }
 
-let verifiedCitizenRegistry: CitizenIdentityRecord[] = loadVerifiedRegistry();
-const zktecoState: ZktecoPersistentState = loadZktecoState();
+let verifiedCitizenRegistry: CitizenIdentityRecord[] = [];
+let zktecoState: ZktecoPersistentState = {
+  config: { ...DEFAULT_USER_ZKTECO_CONFIG },
+  connectedDevices: {},
+  livePunches: [],
+};
+
+// Hydrate from Supabase PostgreSQL on boot
+Promise.all([loadVerifiedRegistry(), loadZktecoState()]).then(([citizens, zk]) => {
+  verifiedCitizenRegistry = citizens;
+  zktecoState = zk;
+});
 
 function recordZktecoHeartbeat(sn: string, remoteIp: string, protocol: string) {
   const cleanSn = sanitizeSerialNumber(sn);
@@ -146,6 +170,16 @@ function ingestZktecoPunches(
 
   if (newOnes.length > 0) {
     zktecoState.livePunches = [...newOnes, ...zktecoState.livePunches].slice(0, 500);
+    for (const p of newOnes) {
+      pgPool
+        .query(
+          `INSERT INTO public.biometric_logs (id, emp_id, device_code, emp_name, dept_id, punch_time, date_key, verify_mode, status_code, device_sn, source)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           ON CONFLICT (id) DO NOTHING`,
+          [p.id, p.pin, p.pin, `ZKTeco #${p.pin}`, 'casting', `${p.dateKey} ${p.timeHHMM}:00`, p.dateKey, p.verifyLabelEn || 'Fingerprint', p.statusCode, cleanSn, source]
+        )
+        .catch(() => {});
+    }
   }
 
   recordZktecoHeartbeat(
@@ -177,6 +211,469 @@ async function startServer() {
     })
   );
   app.use(express.json({ limit: '15mb' }));
+
+  // ============================================================================
+  // CHARU CERAMIC INDUSTRIES LTD. — CREDENTIAL EMAIL BUILDER & DISPATCHER
+  // ============================================================================
+  function buildCharuCredentialEmail(params: {
+    toEmail: string;
+    loginEmail: string;
+    password: string;
+    nameEn: string;
+    nameBn: string;
+    empId: string;
+    role: string;
+    deptNameEn: string;
+    portalUrl: string;
+  }) {
+    const roleTitle =
+      params.role === 'superAdmin'
+        ? 'Super Admin'
+        : ['hrManager', 'hrExecutive'].includes(params.role)
+          ? 'Admin (HR Management)'
+          : ['hod', 'supervisor'].includes(params.role)
+            ? 'HOD (Head of Department)'
+            : 'Employee';
+
+    const subject = `Charu Ceramic Industries Ltd. — Your ${roleTitle} Portal Credentials`;
+    const textSummary = [
+      `CHARU CERAMIC INDUSTRIES LTD.`,
+      `Smart HCM & Attendance Portal`,
+      ``,
+      `Dear ${params.nameEn} (${params.nameBn}),`,
+      `Your account has been created with the following role and credentials:`,
+      ``,
+      `Assigned Role : ${roleTitle}`,
+      `Employee ID   : ${params.empId}`,
+      `Department    : ${params.deptNameEn}`,
+      `Login Email   : ${params.loginEmail}`,
+      `Password      : ${params.password}`,
+      `Portal URL    : ${params.portalUrl}`,
+      ``,
+      `Please sign in and keep your credentials confidential.`,
+      `Regards,`,
+      `System Administration — Charu Ceramic Industries Ltd.`,
+    ].join('\n');
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#0d0d0d;color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #2b2b2b;">
+        <div style="background:#EC1C24;padding:20px 24px;">
+          <h1 style="margin:0;font-size:18px;letter-spacing:1px;color:#ffffff;">CHARU CERAMIC INDUSTRIES LTD.</h1>
+          <p style="margin:4px 0 0;font-size:12px;color:#ffe4e6;">Smart HCM & Biometric Attendance Portal</p>
+        </div>
+        <div style="padding:24px;">
+          <p style="font-size:14px;margin-top:0;">Dear <strong>${params.nameEn}</strong> (${params.nameBn}),</p>
+          <p style="font-size:13px;color:#d4d4d8;">Your official Charu HCM account has been provisioned by Administration based on your assigned role:</p>
+          <div style="background:#18181b;border:1px solid #3f3f46;border-radius:12px;padding:16px;margin:16px 0;">
+            <table style="width:100%;font-size:13px;border-collapse:collapse;">
+              <tr><td style="padding:6px 0;color:#a1a1aa;">Assigned Role</td><td style="padding:6px 0;font-weight:bold;color:#FF6B57;">${roleTitle}</td></tr>
+              <tr><td style="padding:6px 0;color:#a1a1aa;">Employee ID</td><td style="padding:6px 0;font-weight:bold;color:#ffffff;">${params.empId}</td></tr>
+              <tr><td style="padding:6px 0;color:#a1a1aa;">Department</td><td style="padding:6px 0;color:#ffffff;">${params.deptNameEn}</td></tr>
+              <tr><td style="padding:6px 0;color:#a1a1aa;">Login Email</td><td style="padding:6px 0;font-weight:bold;color:#ffffff;">${params.loginEmail}</td></tr>
+              <tr><td style="padding:6px 0;color:#a1a1aa;">Password</td><td style="padding:6px 0;font-weight:bold;color:#4ade80;">${params.password}</td></tr>
+            </table>
+          </div>
+          <a href="${params.portalUrl}" style="display:inline-block;background:#EC1C24;color:#ffffff;text-decoration:none;font-weight:bold;font-size:13px;padding:12px 20px;border-radius:10px;">Sign In to Charu HCM</a>
+          <p style="font-size:11px;color:#71717a;margin-top:20px;">This is an automated system credential notice from Charu Ceramic Industries Ltd.</p>
+        </div>
+      </div>
+    `;
+
+    const mailtoUrl = `mailto:${encodeURIComponent(params.toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(textSummary)}`;
+    return { subject, html, textSummary, mailtoUrl };
+  }
+
+  async function getSmtpConfig() {
+    try {
+      const res = await pgPool.query("SELECT value FROM public.app_settings WHERE key = 'smtp' LIMIT 1");
+      if (res.rows[0]?.value) {
+        const v = res.rows[0].value;
+        return {
+          host: v.host || process.env.SMTP_HOST || '',
+          port: Number(v.port || process.env.SMTP_PORT || 587),
+          user: v.user || process.env.SMTP_USER || '',
+          pass: v.pass || process.env.SMTP_PASS || '',
+          from: v.from || process.env.SMTP_FROM || '',
+        };
+      }
+    } catch {
+      // ignore DB fallback
+    }
+    return {
+      host: process.env.SMTP_HOST || '',
+      port: Number(process.env.SMTP_PORT || 587),
+      user: process.env.SMTP_USER || '',
+      pass: process.env.SMTP_PASS || '',
+      from: process.env.SMTP_FROM || '',
+    };
+  }
+
+  async function dispatchCharuEmail(toEmail: string, subject: string, html: string, text: string) {
+    const cfg = await getSmtpConfig();
+    if (!cfg.host || !cfg.user || !cfg.pass) {
+      return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+    }
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.port === 465,
+      auth: { user: cfg.user, pass: cfg.pass },
+    });
+    await transporter.sendMail({
+      from: cfg.from || `"Charu Ceramic Industries Ltd." <${cfg.user}>`,
+      to: toEmail,
+      subject,
+      text,
+      html,
+    });
+    return { sent: true };
+  }
+
+  // SMTP Settings Endpoints
+  app.get('/api/admin/smtp-settings', async (_req, res) => {
+    const cfg = await getSmtpConfig();
+    res.json({
+      ok: true,
+      configured: Boolean(cfg.host && cfg.user && cfg.pass),
+      host: cfg.host,
+      port: cfg.port,
+      user: cfg.user,
+      from: cfg.from,
+      hasPassword: Boolean(cfg.pass),
+    });
+  });
+
+  app.post('/api/admin/smtp-settings', async (req, res) => {
+    try {
+      const { host = 'smtp.gmail.com', port = 587, user = '', pass = '', from = '', testTo = '' } = req.body || {};
+      const existing = await getSmtpConfig();
+      const finalPass = String(pass || '').replace(/\s+/g, '') || existing.pass;
+      const value = {
+        host: String(host).trim(),
+        port: Number(port) || 587,
+        user: String(user).trim(),
+        pass: finalPass,
+        from: String(from || `"Charu Ceramic Industries Ltd." <${String(user).trim()}>`).trim(),
+      };
+      await pgPool.query(
+        `INSERT INTO public.app_settings (key, value, updated_at)
+         VALUES ('smtp', $1::jsonb, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [JSON.stringify(value)]
+      );
+
+      let testResult: { sent: boolean; reason?: string } | null = null;
+      if (testTo && String(testTo).includes('@')) {
+        try {
+          testResult = await dispatchCharuEmail(
+            String(testTo).trim(),
+            'Charu Ceramic Industries Ltd. — SMTP Email Test Successful',
+            `<div style="font-family:Arial,sans-serif;padding:20px;background:#0d0d0d;color:#fff;border-radius:12px;"><h2 style="color:#EC1C24;margin:0 0 8px;">CHARU CERAMIC INDUSTRIES LTD.</h2><p>Your SMTP email server is connected and working properly.</p></div>`,
+            'Charu Ceramic Industries Ltd. — Your SMTP email server is connected and working properly.'
+          );
+        } catch (err: any) {
+          testResult = { sent: false, reason: err?.message || 'Test email failed' };
+        }
+      }
+      res.json({ ok: true, configured: Boolean(value.host && value.user && value.pass), testResult });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to save SMTP settings' });
+    }
+  });
+
+  // Update Auth User & Profile (Admin / HOD / Employee)
+  app.put('/api/admin/update-user', async (req, res) => {
+    try {
+      const {
+        uid,
+        email,
+        deliveryEmail,
+        password,
+        empId,
+        nameEn,
+        nameBn,
+        role,
+        deptId,
+        deptNameEn,
+        deptNameBn,
+        active,
+        sendEmail = false,
+        portalUrl = process.env.APP_URL || 'http://localhost:3000',
+      } = req.body || {};
+
+      if (!uid) {
+        res.status(400).json({ ok: false, error: 'User uid is required.' });
+        return;
+      }
+
+      const validRoles = ['superAdmin', 'hrManager', 'hrExecutive', 'hod', 'supervisor', 'employee', 'accounts'];
+      const safeRole = validRoles.includes(role) ? role : 'employee';
+      const cleanEmail = String(email || '').trim().toLowerCase();
+
+      if (cleanEmail) {
+        await pgPool.query('UPDATE auth.users SET email = $1, updated_at = now() WHERE id = $2', [cleanEmail, uid]);
+      }
+      if (password && String(password).length >= 6) {
+        await pgPool.query(
+          'UPDATE auth.users SET encrypted_password = extensions.crypt($1, extensions.gen_salt(\'bf\')), updated_at = now() WHERE id = $2',
+          [String(password), uid]
+        );
+      }
+
+      await pgPool.query(
+        `UPDATE public.profiles SET
+          email = COALESCE(NULLIF($1, ''), email),
+          emp_id = COALESCE(NULLIF($2, ''), emp_id),
+          name_en = COALESCE(NULLIF($3, ''), name_en),
+          name_bn = COALESCE(NULLIF($4, ''), name_bn),
+          role = $5,
+          dept_ids = COALESCE($6, dept_ids),
+          dept_name_en = COALESCE(NULLIF($7, ''), dept_name_en),
+          dept_name_bn = COALESCE(NULLIF($8, ''), dept_name_bn),
+          active = COALESCE($9, active),
+          updated_at = now()
+        WHERE id = $10`,
+        [
+          cleanEmail,
+          empId ? String(empId).trim() : '',
+          nameEn ? String(nameEn).trim() : '',
+          nameBn ? String(nameBn).trim() : '',
+          safeRole,
+          deptId ? [String(deptId)] : null,
+          deptNameEn || '',
+          deptNameBn || '',
+          typeof active === 'boolean' ? active : null,
+          uid,
+        ]
+      );
+
+      let emailDispatch: any = null;
+      if (sendEmail && (deliveryEmail || cleanEmail)) {
+        const target = String(deliveryEmail || cleanEmail).trim().toLowerCase();
+        const emailPayload = buildCharuCredentialEmail({
+          toEmail: target,
+          loginEmail: cleanEmail,
+          password: password ? String(password) : '(Unchanged — use your existing password)',
+          nameEn: String(nameEn || cleanEmail.split('@')[0]),
+          nameBn: String(nameBn || nameEn || ''),
+          empId: String(empId || ''),
+          role: safeRole,
+          deptNameEn: String(deptNameEn || ''),
+          portalUrl,
+        });
+        let emailStatus: { sent: boolean; reason?: string } = { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
+        try {
+          emailStatus = await dispatchCharuEmail(target, emailPayload.subject, emailPayload.html, emailPayload.textSummary);
+        } catch (err: any) {
+          emailStatus = { sent: false, reason: err?.message || 'SMTP_ERROR' };
+        }
+        emailDispatch = {
+          to: target,
+          sent: emailStatus.sent,
+          reason: emailStatus.reason,
+          mailtoUrl: emailPayload.mailtoUrl,
+          textSummary: emailPayload.textSummary,
+        };
+      }
+
+      res.json({ ok: true, emailDispatch });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to update user' });
+    }
+  });
+
+  // Delete Auth User, Profile & Linked Employee
+  app.delete('/api/admin/delete-user/:userId', async (req, res) => {
+    try {
+      const { userId } = req.params;
+      if (!userId) {
+        res.status(400).json({ ok: false, error: 'userId is required.' });
+        return;
+      }
+      const prof = await pgPool.query('SELECT email, emp_id FROM public.profiles WHERE id = $1', [userId]);
+      if (prof.rows[0]) {
+        await pgPool.query('DELETE FROM public.employees WHERE emp_id = $1 OR lower(work_email) = lower($2)', [
+          prof.rows[0].emp_id,
+          prof.rows[0].email,
+        ]);
+      }
+      await pgPool.query('DELETE FROM public.profiles WHERE id = $1', [userId]);
+      await pgPool.query('DELETE FROM auth.identities WHERE user_id = $1', [userId]);
+      await pgPool.query('DELETE FROM auth.users WHERE id = $1', [userId]);
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to delete user' });
+    }
+  });
+
+  // General Charu Ceramic Email Notification Endpoint
+  app.post('/api/admin/send-notification-email', async (req, res) => {
+    try {
+      const { toEmail, subject, bodyEn, bodyBn } = req.body || {};
+      if (!toEmail || !subject) {
+        res.status(400).json({ ok: false, error: 'toEmail and subject are required.' });
+        return;
+      }
+      const html = `
+        <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#0d0d0d;color:#fff;border-radius:16px;overflow:hidden;border:1px solid #2b2b2b;">
+          <div style="background:#EC1C24;padding:18px 24px;">
+            <h2 style="margin:0;font-size:16px;color:#fff;">CHARU CERAMIC INDUSTRIES LTD.</h2>
+            <p style="margin:4px 0 0;font-size:11px;color:#ffe4e6;">HCM Notification Alert</p>
+          </div>
+          <div style="padding:22px;font-size:13px;line-height:1.6;">
+            <p style="margin-top:0;">${bodyEn || ''}</p>
+            ${bodyBn ? `<p style="color:#d4d4d8;">${bodyBn}</p>` : ''}
+          </div>
+        </div>
+      `;
+      const result = await dispatchCharuEmail(String(toEmail).trim(), String(subject), html, `${bodyEn || ''}\n\n${bodyBn || ''}`);
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, sent: false, error: err?.message || 'Email failed' });
+    }
+  });
+
+  // ============================================================================
+  // SUPABASE AUTH USER PROVISIONING (Admin / HOD / Employee)
+  // ============================================================================
+  app.post('/api/admin/create-user', async (req, res) => {
+    try {
+      const {
+        email,
+        deliveryEmail,
+        password,
+        empId,
+        nameEn,
+        nameBn,
+        role = 'employee',
+        deptId = 'casting',
+        deptNameEn = 'Casting & Moulding',
+        deptNameBn = 'কাস্টিং ও মোল্ডিং',
+        avatarUrl = '',
+        sendEmail = true,
+        portalUrl = process.env.APP_URL || 'http://localhost:3000',
+      } = req.body || {};
+
+      if (!email || !password || String(password).length < 6) {
+        res.status(400).json({ ok: false, error: 'Valid email and password (min 6 chars) are required.' });
+        return;
+      }
+
+      const validRoles = ['superAdmin', 'hrManager', 'hrExecutive', 'hod', 'supervisor', 'employee', 'accounts'];
+      const safeRole = validRoles.includes(role) ? role : 'employee';
+      const cleanEmail = String(email).trim().toLowerCase();
+      const targetDeliveryEmail = String(deliveryEmail || cleanEmail).trim().toLowerCase();
+      const safeEmpId = String(empId || Math.floor(20000 + Math.random() * 79999)).trim();
+
+      const existing = await pgPool.query('SELECT id FROM auth.users WHERE email = $1', [cleanEmail]);
+      if (existing.rows.length > 0) {
+        res.status(409).json({ ok: false, error: 'A user with this email already exists.' });
+        return;
+      }
+
+      const meta = {
+        emp_id: safeEmpId,
+        role: safeRole,
+        name_en: String(nameEn || cleanEmail.split('@')[0]),
+        name_bn: String(nameBn || nameEn || cleanEmail.split('@')[0]),
+        dept_id: String(deptId),
+        dept_name_en: String(deptNameEn),
+        dept_name_bn: String(deptNameBn),
+        avatar_url: String(avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'),
+      };
+
+      const created = await pgPool.query(
+        `WITH new_user AS (
+          INSERT INTO auth.users (
+            instance_id, id, aud, role, email, encrypted_password,
+            email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+            created_at, updated_at, confirmation_token, recovery_token, email_change_token_new, email_change
+          ) VALUES (
+            '00000000-0000-0000-0000-000000000000',
+            gen_random_uuid(),
+            'authenticated',
+            'authenticated',
+            $1,
+            extensions.crypt($2, extensions.gen_salt('bf')),
+            now(),
+            '{"provider":"email","providers":["email"]}'::jsonb,
+            $3::jsonb,
+            now(), now(), '', '', '', ''
+          )
+          RETURNING id, email
+        ), new_identity AS (
+          INSERT INTO auth.identities (
+            id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at
+          )
+          SELECT
+            gen_random_uuid(),
+            id,
+            jsonb_build_object('sub', id::text, 'email', email, 'email_verified', true, 'phone_verified', false),
+            'email',
+            id::text,
+            now(), now(), now()
+          FROM new_user
+        )
+        SELECT id FROM new_user`,
+        [cleanEmail, String(password), JSON.stringify(meta)]
+      );
+
+      const userId = created.rows[0]?.id;
+
+      const emailPayload = buildCharuCredentialEmail({
+        toEmail: targetDeliveryEmail,
+        loginEmail: cleanEmail,
+        password: String(password),
+        nameEn: meta.name_en,
+        nameBn: meta.name_bn,
+        empId: safeEmpId,
+        role: safeRole,
+        deptNameEn: meta.dept_name_en,
+        portalUrl,
+      });
+
+      let emailStatus: { sent: boolean; reason?: string } = { sent: false, reason: 'SKIPPED' };
+      if (sendEmail) {
+        try {
+          emailStatus = await dispatchCharuEmail(
+            targetDeliveryEmail,
+            emailPayload.subject,
+            emailPayload.html,
+            emailPayload.textSummary
+          );
+        } catch (mailErr: any) {
+          emailStatus = { sent: false, reason: mailErr?.message || 'SMTP_ERROR' };
+        }
+      }
+
+      res.json({
+        ok: true,
+        user: {
+          uid: userId,
+          empId: safeEmpId,
+          email: cleanEmail,
+          nameEn: meta.name_en,
+          nameBn: meta.name_bn,
+          role: safeRole,
+          deptIds: [String(deptId)],
+          deptNameEn: meta.dept_name_en,
+          deptNameBn: meta.dept_name_bn,
+          avatarUrl: meta.avatar_url,
+          locale: 'bn',
+          active: true,
+        },
+        emailDispatch: {
+          to: targetDeliveryEmail,
+          sent: emailStatus.sent,
+          reason: emailStatus.reason,
+          mailtoUrl: emailPayload.mailtoUrl,
+          textSummary: emailPayload.textSummary,
+        },
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Failed to create user' });
+    }
+  });
 
   // ============================================================================
   // REAL ZKTECO BIOMETRIC ADMS CLOUD PUSH PROTOCOL ENDPOINTS
@@ -658,7 +1155,7 @@ Return JSON matching the schema.
           r => normalizeIdentityNumber(r.idNumber) !== cleanedId
         ),
       ];
-      saveVerifiedRegistry(verifiedCitizenRegistry);
+      saveVerifiedCitizen(extractedRecord);
 
       res.json({
         ok: true,
@@ -696,7 +1193,7 @@ Return JSON matching the schema.
           r => normalizeIdentityNumber(r.idNumber) !== cleanedId
         ),
       ];
-      saveVerifiedRegistry(verifiedCitizenRegistry);
+      saveVerifiedCitizen(normalizedRecord);
 
       res.json({
         ok: true,

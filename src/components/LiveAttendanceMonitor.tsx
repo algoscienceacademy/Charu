@@ -44,10 +44,9 @@ import {
   ChevronUp,
   Info,
 } from 'lucide-react';
-import { Locale, Role } from '../types';
+import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { toBanglaDigits } from '../data/translations';
 import {
-  TODAY_LIVE_ATTENDANCE,
   EMPLOYEE_UPCOMING_SCHEDULE,
   LiveAttendanceEntry,
   EmployeeCadre,
@@ -68,6 +67,8 @@ interface LiveAttendanceMonitorProps {
   currentRole: Role;
   locale: Locale;
   currentEmpId?: string;
+  employees?: Employee[];
+  attendanceLogs?: AttendanceRecord[];
   onRequestAdjustment?: () => void;
   onNavigateLeaves?: () => void;
   defaultPerspective?: 'employee' | 'hod' | 'admin';
@@ -77,7 +78,9 @@ interface LiveAttendanceMonitorProps {
 export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   currentRole,
   locale,
-  currentEmpId = '20045',
+  currentEmpId = '',
+  employees = [],
+  attendanceLogs = [],
   onRequestAdjustment,
   onNavigateLeaves,
   defaultPerspective,
@@ -150,16 +153,67 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return () => clearInterval(interval);
   }, [isAutoScrollActive, isLiveLocationOpen]);
 
+  // Build real live attendance entries from Supabase employees & attendanceLogs
+  const liveEntries: LiveAttendanceEntry[] = useMemo(() => {
+    const logsForDate = attendanceLogs.filter(l => l.dateKey === selectedDate);
+    if (employees.length === 0 && logsForDate.length === 0) return [];
+
+    const entries: LiveAttendanceEntry[] = [];
+    const seenEmpIds = new Set<string>();
+
+    for (const log of logsForDate) {
+      seenEmpIds.add(log.empId);
+      const emp = employees.find(e => e.empId === log.empId);
+      const cadre: EmployeeCadre =
+        emp?.accessTag === 'hod' || emp?.accessTag === 'admin' || emp?.accessTag === 'officer'
+          ? 'officer'
+          : emp?.employment?.type === 'contract'
+            ? 'casual'
+            : 'worker';
+      entries.push({
+        id: log.id,
+        empId: log.empId,
+        deviceCode: emp?.deviceCode || log.empId,
+        nameEn: emp?.nameEn || log.empName,
+        nameBn: emp?.nameBn || log.empName,
+        photoUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        deptId: log.deptId,
+        deptNameEn: emp?.employment?.deptName || log.deptId,
+        deptNameBn: emp?.employment?.deptName || log.deptId,
+        sectionId: log.sectionId,
+        sectionNameEn: emp?.employment?.sectionName || log.sectionId,
+        sectionNameBn: emp?.employment?.sectionName || log.sectionId,
+        designationNameEn: emp?.employment?.designationName || 'Staff',
+        designationNameBn: emp?.employment?.designationName || 'কর্মী',
+        designationLevel: cadre === 'officer' ? 3 : 6,
+        cadre,
+        shiftId: (log.shiftId as any) || 'general',
+        shiftNameEn: 'General Shift',
+        shiftNameBn: 'জেনারেল শিফট',
+        shiftSchedule: `${log.shiftStart} - ${log.shiftEnd}`,
+        inAt: log.inAt,
+        outAt: log.outAt,
+        status: log.status === 'late' ? 'late' : log.status === 'leave' ? 'leave' : log.status === 'absent' ? 'absent' : log.status === 'weeklyOff' ? 'weeklyOff' : 'present',
+        isLate: log.isLate,
+        lateMinutes: log.lateMinutes,
+        terminal: 'ZKTeco ADMS',
+        todayWorkedMinutes: log.workedMinutes,
+      });
+    }
+
+    return entries;
+  }, [employees, attendanceLogs, selectedDate]);
+
   // Filtered entries for HOD & Admin views
   const filteredEntries = useMemo(() => {
-    return filterAdminLiveAttendance(TODAY_LIVE_ATTENDANCE, {
+    return filterAdminLiveAttendance(liveEntries, {
       department: selectedSection,
       shift: selectedShift,
       cadre: selectedCadre,
       searchQuery,
       dateKey: selectedDate,
     });
-  }, [selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
+  }, [liveEntries, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
 
   // Ranked chronological entries ("কে কার আগে ঢুকছে, কে কার পরে ঢুকছে")
   const rankedEntries = useMemo(() => {
@@ -173,8 +227,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
   // Comprehensive Admin Daily Per-Day Summary (Overall or Filtered)
   const adminDailySummary = useMemo(() => {
-    return calculateAdminDailySummary(filteredEntries, TODAY_LIVE_ATTENDANCE);
-  }, [filteredEntries]);
+    return calculateAdminDailySummary(filteredEntries, liveEntries);
+  }, [filteredEntries, liveEntries]);
 
   // Filter state metadata & readable banner label
   const filterLabelInfo = useMemo(() => {
@@ -197,11 +251,11 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
   // Chronological arrivals for Live Location stream ("কে কার আগে আসছে, কে পরে আসছে")
   const liveArrivalEntries = useMemo(() => {
-    const arrived = TODAY_LIVE_ATTENDANCE.filter(e => e.inAt !== null);
+    const arrived = liveEntries.filter(e => e.inAt !== null);
     const sorted = sortChronologicalArrivals(arrived);
     if (selectedTerminalFilter === 'all') return sorted;
     return sorted.filter(e => e.terminal.toLowerCase().includes(selectedTerminalFilter.toLowerCase()));
-  }, [selectedTerminalFilter]);
+  }, [liveEntries, selectedTerminalFilter]);
 
   // Related manpower entries displayed directly below the Manpower Summary Dashboard
   const relatedCategoryEntries = useMemo(() => {
@@ -223,13 +277,39 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   }, [filteredEntries, activeCategoryTab]);
 
   // Current employee's personal today record
-  const myRecord = useMemo(() => {
+  const myRecord: LiveAttendanceEntry = useMemo(() => {
     return (
-      TODAY_LIVE_ATTENDANCE.find(e => e.empId === currentEmpId) ||
-      TODAY_LIVE_ATTENDANCE.find(e => e.empId === '20045') ||
-      TODAY_LIVE_ATTENDANCE[0]
+      liveEntries.find(e => e.empId === currentEmpId) ||
+      liveEntries[0] || {
+        id: 'empty-self',
+        empId: currentEmpId || 'N/A',
+        deviceCode: currentEmpId || 'N/A',
+        nameEn: 'No Punch Yet Today',
+        nameBn: 'আজ এখনো কোনো পাঞ্চ রেকর্ড হয়নি',
+        photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        deptId: 'casting',
+        deptNameEn: 'Charu Ceramic',
+        deptNameBn: 'চারু সিরামিক',
+        sectionId: 'general',
+        sectionNameEn: 'General',
+        sectionNameBn: 'সাধারণ',
+        designationNameEn: 'Employee',
+        designationNameBn: 'কর্মী',
+        designationLevel: 5,
+        cadre: 'worker',
+        shiftId: 'general',
+        shiftNameEn: 'General Shift',
+        shiftNameBn: 'জেনারেল শিফট',
+        shiftSchedule: '08:00 - 17:00',
+        inAt: null,
+        outAt: null,
+        status: 'absent',
+        isLate: false,
+        lateMinutes: 0,
+        terminal: 'No Terminal Punch',
+      }
     );
-  }, [currentEmpId]);
+  }, [liveEntries, currentEmpId]);
 
   // Section-wise breakdown for Admin View
   const sectionBreakdowns = useMemo(() => {
@@ -243,7 +323,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       absent: number;
     }>();
 
-    TODAY_LIVE_ATTENDANCE.forEach(entry => {
+    liveEntries.forEach(entry => {
       const existing = map.get(entry.deptId) || {
         deptId: entry.deptId,
         nameBn: entry.deptNameBn,

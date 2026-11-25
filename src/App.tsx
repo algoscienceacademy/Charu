@@ -39,33 +39,53 @@ import {
 } from 'lucide-react';
 
 import {
-  INITIAL_EMPLOYEES,
-  INITIAL_ATTENDANCE_LOGS,
-  INITIAL_ADJUSTMENTS,
-  INITIAL_LEAVE_REQUESTS,
-  INITIAL_LEAVE_BALANCES,
-  INITIAL_OVERTIME_RECORDS,
-  INITIAL_NOTICES,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_SHIFTS,
-  INITIAL_HOLIDAYS_2026,
-  INITIAL_LEAVE_TYPES,
-  MOCK_USERS,
-} from './data/mockData';
-
-import {
   AttendanceAdjustment,
   AttendanceRecord,
+  AuditLogItem,
   Employee,
+  Holiday,
+  LeaveBalance,
   LeaveRequest,
+  LeaveType,
   Locale,
   Notice,
   NotificationItem,
   OvertimeRecord,
   Role,
+  Shift,
   UserSession,
 } from './types';
+
+import { supabase } from './lib/supabase';
+import {
+  fetchUserProfile,
+  fetchEmployees,
+  upsertEmployee,
+  deleteEmployeeById,
+  sendNotificationEmail,
+  fetchAttendanceLogs,
+  upsertAttendanceLogs,
+  updateAttendanceLogByEmpDate,
+  fetchAdjustments,
+  insertAdjustment,
+  updateAdjustmentDecision,
+  fetchLeaveRequests,
+  upsertLeaveRequest,
+  fetchLeaveBalances,
+  upsertLeaveBalance,
+  fetchOvertimeRecords,
+  updateOvertimeDecision,
+  fetchNotices,
+  fetchNotifications,
+  insertNotification,
+  markNotificationRead,
+  fetchAuditLogs,
+  insertAuditLog,
+  fetchRolePermissions,
+  saveAllRolePermissions,
+  fetchMasterOrgData,
+} from './services/supabaseService';
+import { AuthScreen } from './components/AuthScreen';
 
 import { TRANSLATIONS, toBanglaDigits, formatLocalizedNumber, formatLocalizedDate } from './data/translations';
 import { calculateAttendanceStatus, calculateLeaveAvailability } from './utils/rules';
@@ -94,9 +114,29 @@ import {
 import { isAdminRoleForOnboarding } from './utils/onboardingRules';
 import { ZktecoLivePunch } from './utils/zktecoProtocol';
 
+const FALLBACK_SESSION: UserSession = {
+  uid: '',
+  empId: '',
+  nameEn: 'Loading...',
+  nameBn: 'লোড হচ্ছে...',
+  email: '',
+  role: 'employee',
+  deptIds: ['casting'],
+  deptNameEn: 'Casting & Moulding',
+  deptNameBn: 'কাস্টিং ও মোল্ডিং',
+  avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+  locale: 'bn',
+  active: true,
+};
+
 export default function App() {
-  // Global State
-  const [currentUser, setCurrentUser] = useState<UserSession>(MOCK_USERS.hrManager);
+  // Supabase Auth & Profile State
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [authProfile, setAuthProfile] = useState<UserSession | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserSession>(FALLBACK_SESSION);
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
+
   const [locale, setLocale] = useState<Locale>('bn');
   const [viewMode, setViewMode] = useState<'web' | 'mobile'>('web');
   const [activeNav, setActiveNav] = useState<string>('workforceMap');
@@ -110,11 +150,11 @@ export default function App() {
   const [splashStatusText, setSplashStatusText] = useState<string>('');
   const [isManualSplash, setIsManualSplash] = useState<boolean>(false);
 
-  // Initial App Boot / Refresh Splash (1.6s smooth logo animation on Black background)
+  // Initial App Boot / Refresh Splash (1.2s smooth logo animation on Black background)
   useEffect(() => {
     const timer = setTimeout(() => {
       setIsSplashVisible(false);
-    }, 1600);
+    }, 1200);
     return () => clearTimeout(timer);
   }, []);
 
@@ -135,40 +175,151 @@ export default function App() {
     }
   };
 
-  // Dynamic Role Permissions Matrix State
-  const [rolePermissions, setRolePermissions] = useState<RolePermissionMap>(() => {
-    try {
-      const saved = localStorage.getItem('charu_role_permissions');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {
-      // fallback
-    }
-    return DEFAULT_ROLE_PERMISSIONS;
-  });
+  // Dynamic Role Permissions Matrix State (synced with Supabase)
+  const [rolePermissions, setRolePermissions] = useState<RolePermissionMap>(DEFAULT_ROLE_PERMISSIONS);
 
   const handleUpdateRolePermissions = (updated: RolePermissionMap) => {
     setRolePermissions(updated);
-    try {
-      localStorage.setItem('charu_role_permissions', JSON.stringify(updated));
-    } catch (e) {
-      // fallback
-    }
+    saveAllRolePermissions(updated).catch(console.error);
   };
 
   // Permission access checker
   const canAccess = (permKey: string) => hasPermission(rolePermissions, currentUser.role, permKey);
 
-  // Data Collections
-  const [employees, setEmployees] = useState<Employee[]>(INITIAL_EMPLOYEES);
-  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceRecord[]>(INITIAL_ATTENDANCE_LOGS);
-  const [adjustments, setAdjustments] = useState<AttendanceAdjustment[]>(INITIAL_ADJUSTMENTS);
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(INITIAL_LEAVE_REQUESTS);
-  const [leaveBalances, setLeaveBalances] = useState(INITIAL_LEAVE_BALANCES);
-  const [overtimeRecords, setOvertimeRecords] = useState<OvertimeRecord[]>(INITIAL_OVERTIME_RECORDS);
-  const [notices, setNotices] = useState<Notice[]>(INITIAL_NOTICES);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
-  const [auditLogs, setAuditLogs] = useState(INITIAL_AUDIT_LOGS);
+  // Master & Operational Data Collections (100% from Supabase)
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
+  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceRecord[]>([]);
+  const [adjustments, setAdjustments] = useState<AttendanceAdjustment[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+  const [leaveBalances, setLeaveBalances] = useState<Record<string, LeaveBalance>>({});
+  const [overtimeRecords, setOvertimeRecords] = useState<OvertimeRecord[]>([]);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [isMonthLocked, setIsMonthLocked] = useState<boolean>(false);
+
+  // Hydrate all data from Supabase once authenticated
+  const loadAllSupabaseData = async () => {
+    setDataLoading(true);
+    try {
+      const [
+        emps,
+        att,
+        adjs,
+        leaves,
+        bals,
+        ots,
+        nts,
+        notifs,
+        auds,
+        perms,
+        master,
+      ] = await Promise.all([
+        fetchEmployees(),
+        fetchAttendanceLogs(),
+        fetchAdjustments(),
+        fetchLeaveRequests(),
+        fetchLeaveBalances(),
+        fetchOvertimeRecords(),
+        fetchNotices(),
+        fetchNotifications(),
+        fetchAuditLogs(),
+        fetchRolePermissions(),
+        fetchMasterOrgData(),
+      ]);
+      setEmployees(emps);
+      setAttendanceLogs(att);
+      setAdjustments(adjs);
+      setLeaveRequests(leaves);
+      setLeaveBalances(bals);
+      setOvertimeRecords(ots);
+      setNotices(nts);
+      setNotifications(notifs);
+      setAuditLogs(auds);
+      setRolePermissions(perms);
+      setShifts(master.shifts);
+      setHolidays(master.holidays);
+      setLeaveTypes(master.leaveTypes);
+    } catch (err) {
+      console.error('Supabase data load error:', err);
+    } finally {
+      setDataLoading(false);
+    }
+  };
+
+  // Listen to Supabase Auth State
+  useEffect(() => {
+    let mounted = true;
+    const syncSession = async (userId: string | undefined) => {
+      if (!userId) {
+        if (mounted) {
+          setIsAuthenticated(false);
+          setAuthProfile(null);
+          setCurrentUser(FALLBACK_SESSION);
+          setAuthChecked(true);
+        }
+        return;
+      }
+      const profile = await fetchUserProfile(userId);
+      if (mounted && profile) {
+        setAuthProfile(profile);
+        setCurrentUser(profile);
+        setLocale(profile.locale || 'bn');
+        setIsAuthenticated(true);
+        setAuthChecked(true);
+        loadAllSupabaseData();
+      } else if (mounted) {
+        setIsAuthenticated(false);
+        setAuthChecked(true);
+      }
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      syncSession(data.session?.user?.id);
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      syncSession(session?.user?.id);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Subscribe to Supabase Realtime for live operational updates
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const channel = supabase
+      .channel('charu-hcm-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_logs' }, () => {
+        fetchAttendanceLogs().then(setAttendanceLogs);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_adjustments' }, () => {
+        fetchAdjustments().then(setAdjustments);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_requests' }, () => {
+        fetchLeaveRequests().then(setLeaveRequests);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'overtime_records' }, () => {
+        fetchOvertimeRecords().then(setOvertimeRecords);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notices' }, () => {
+        fetchNotices().then(setNotices);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        fetchNotifications().then(setNotifications);
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [isAuthenticated]);
 
   // Adjustment Modal State
   const [adjModalOpen, setAdjModalOpen] = useState<boolean>(false);
@@ -186,7 +337,7 @@ export default function App() {
   const lateMinutes = currentUserTodayLog ? currentUserTodayLog.lateMinutes : 0;
 
   // Available leave days for current user
-  const userBalanceObj = leaveBalances[currentUser.empId]?.balances?.CL || { entitled: 10, used: 3, pending: 1, carried: 0 };
+  const userBalanceObj = leaveBalances[currentUser.empId]?.balances?.CL || { entitled: 10, used: 0, pending: 0, carried: 0 };
   const availableLeaveDays = calculateLeaveAvailability(
     userBalanceObj.entitled,
     userBalanceObj.carried,
@@ -196,21 +347,47 @@ export default function App() {
 
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
-  // Role switch handler (triggers brief Connecting Splash with CAHR logo on Black background)
+  // Role View Switcher (Admin: Admin/HOD/Employee | HOD: HOD/Employee | Employee: Employee only)
+  const isRealAdmin = authProfile ? isAdminRoleForOnboarding(authProfile.role) : false;
+  const isRealHod = authProfile ? ['hod', 'supervisor'].includes(authProfile.role) : false;
   const handleSwitchRole = (role: Role) => {
-    const userKeys = Object.keys(MOCK_USERS);
-    const matchedKey = userKeys.find(k => MOCK_USERS[k].role === role) || 'employee';
-    const nextUser = MOCK_USERS[matchedKey];
+    if (!authProfile) return;
+    if (isRealAdmin) {
+      // Admin can view Admin, HOD, or Employee
+    } else if (isRealHod) {
+      // HOD can only view HOD or Employee
+      if (!['hod', 'supervisor', 'employee'].includes(role)) return;
+    } else {
+      // Employee can only view Employee
+      if (role !== authProfile.role) return;
+    }
+    const roleLabels: Record<string, { en: string; bn: string }> = {
+      hrManager: { en: 'Admin View', bn: 'অ্যাডমিন ভিউ' },
+      superAdmin: { en: 'Super Admin View', bn: 'সুপার অ্যাডমিন ভিউ' },
+      hod: { en: 'HOD View', bn: 'এইচওডি (HOD) ভিউ' },
+      employee: { en: 'Employee View', bn: 'এমপ্লয়ী ভিউ' },
+    };
+    const label = roleLabels[role] || { en: role, bn: role };
     triggerLoadingSplash(
       'black',
-      850,
-      locale === 'bn' ? `${nextUser.nameBn} হিসেবে সংযুক্ত হচ্ছে...` : `Connecting as ${nextUser.nameEn}...`,
+      700,
+      locale === 'bn' ? `${label.bn} চালু হচ্ছে...` : `Switching to ${label.en}...`,
       false
     );
-    setCurrentUser(nextUser);
-    if (!isAdminRoleForOnboarding(nextUser.role) && activeNav === 'employees') {
+    setCurrentUser({
+      ...authProfile,
+      role,
+    });
+    if (!isAdminRoleForOnboarding(role) && activeNav === 'employees') {
       setActiveNav('workforceMap');
     }
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setIsAuthenticated(false);
+    setAuthProfile(null);
+    setCurrentUser(FALLBACK_SESSION);
   };
 
   // Adjustments Workflow
@@ -244,22 +421,22 @@ export default function App() {
     };
 
     setAdjustments(prev => [newAdj, ...prev]);
+    insertAdjustment(newAdj).catch(console.error);
 
     // Add notification to HOD
-    setNotifications(prev => [
-      {
-        id: `ntf-${Date.now()}`,
-        toEmpId: '10003',
-        type: 'adjustment_requested',
-        titleEn: `Pending Late Adjustment: ${newAdj.empName}`,
-        titleBn: `দেরি প্রত্যাহারের আবেদন: ${newAdj.empName}`,
-        bodyEn: `Reason: ${newAdj.reason}`,
-        bodyBn: `কারণ: ${newAdj.reason}`,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
+    const notif: NotificationItem = {
+      id: `ntf-${Date.now()}`,
+      toEmpId: '10003',
+      type: 'adjustment_requested',
+      titleEn: `Pending Late Adjustment: ${newAdj.empName}`,
+      titleBn: `দেরি প্রত্যাহারের আবেদন: ${newAdj.empName}`,
+      bodyEn: `Reason: ${newAdj.reason}`,
+      bodyBn: `কারণ: ${newAdj.reason}`,
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+    setNotifications(prev => [notif, ...prev]);
+    insertNotification(notif).catch(console.error);
   };
 
   const handleDecideAdjustment = (adjId: string, decision: 'approved' | 'rejected', note: string) => {
@@ -277,6 +454,7 @@ export default function App() {
         return a;
       })
     );
+    updateAdjustmentDecision(adjId, decision, currentUser.empId, note).catch(console.error);
 
     const adj = adjustments.find(a => a.id === adjId);
     if (!adj) return;
@@ -298,39 +476,54 @@ export default function App() {
           return l;
         })
       );
+      updateAttendanceLogByEmpDate(adj.empId, adj.dateKey, {
+        status: 'present',
+        isLate: false,
+        lateMinutes: 0,
+        adjusted: true,
+        adjustmentId: adjId,
+      }).catch(console.error);
 
       // Audit Log
-      setAuditLogs(prev => [
-        {
-          id: `aud-${Date.now()}`,
-          actorEmpId: currentUser.empId,
-          actorName: currentUser.nameEn,
-          actorRole: currentUser.role,
-          action: 'adjustment.approve',
-          targetCollection: 'attendanceAdjustments',
-          targetId: adjId,
-          details: `Approved late withdrawal for ${adj.empName} on ${adj.dateKey}. Red mark cleared.`,
-          timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-        },
-        ...prev,
-      ]);
+      const aud: AuditLogItem = {
+        id: `aud-${Date.now()}`,
+        actorEmpId: currentUser.empId,
+        actorName: currentUser.nameEn,
+        actorRole: currentUser.role,
+        action: 'adjustment.approve',
+        targetCollection: 'attendanceAdjustments',
+        targetId: adjId,
+        details: `Approved late withdrawal for ${adj.empName} on ${adj.dateKey}. Red mark cleared.`,
+        timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      };
+      setAuditLogs(prev => [aud, ...prev]);
+      insertAuditLog(aud).catch(console.error);
     }
 
     // Notify employee
-    setNotifications(prev => [
-      {
-        id: `ntf-${Date.now()}`,
-        toEmpId: adj.empId,
-        type: 'adjustment_decided',
-        titleEn: `Adjustment Request ${decision.toUpperCase()}`,
-        titleBn: `দেরি প্রত্যাহারের আবেদন ${decision === 'approved' ? 'অনুমোদিত' : 'প্রত্যাখ্যাত'}`,
-        bodyEn: note || 'Decision applied to attendance records.',
-        bodyBn: note || 'সিদ্ধান্তটি উপস্থিতির রেকর্ডে সমন্বয় করা হয়েছে।',
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
+    const empNotif: NotificationItem = {
+      id: `ntf-${Date.now()}`,
+      toEmpId: adj.empId,
+      type: 'adjustment_decided',
+      titleEn: `Adjustment Request ${decision.toUpperCase()}`,
+      titleBn: `দেরি প্রত্যাহারের আবেদন ${decision === 'approved' ? 'অনুমোদিত' : 'প্রত্যাখ্যাত'}`,
+      bodyEn: note || 'Decision applied to attendance records.',
+      bodyBn: note || 'সিদ্ধান্তটি উপস্থিতির রেকর্ডে সমন্বয় করা হয়েছে।',
+      isRead: false,
+      createdAt: new Date().toISOString(),
+    };
+    setNotifications(prev => [empNotif, ...prev]);
+    insertNotification(empNotif).catch(console.error);
+
+    const targetEmp = employees.find(e => e.empId === adj.empId);
+    if (targetEmp?.workEmail && targetEmp.workEmail.includes('@')) {
+      sendNotificationEmail({
+        toEmail: targetEmp.workEmail,
+        subject: `Charu Ceramic Industries Ltd. — ${empNotif.titleEn}`,
+        bodyEn: `${empNotif.titleEn}: ${empNotif.bodyEn}`,
+        bodyBn: `${empNotif.titleBn}: ${empNotif.bodyBn}`,
+      }).catch(() => {});
+    }
   };
 
   // Leave Handlers
@@ -358,6 +551,7 @@ export default function App() {
     };
 
     setLeaveRequests(prev => [newReq, ...prev]);
+    upsertLeaveRequest(newReq).catch(console.error);
 
     // Update pending balance
     setLeaveBalances(prev => {
@@ -373,18 +567,20 @@ export default function App() {
         carried: 0,
       };
 
-      return {
-        ...prev,
-        [newReq.empId]: {
-          ...currentBalances,
-          balances: {
-            ...currentBalances.balances,
-            [newReq.leaveTypeCode]: {
-              ...typeBal,
-              pending: typeBal.pending + newReq.totalDays,
-            },
+      const updatedBal: LeaveBalance = {
+        ...currentBalances,
+        balances: {
+          ...currentBalances.balances,
+          [newReq.leaveTypeCode]: {
+            ...typeBal,
+            pending: typeBal.pending + newReq.totalDays,
           },
         },
+      };
+      upsertLeaveBalance(updatedBal).catch(console.error);
+      return {
+        ...prev,
+        [newReq.empId]: updatedBal,
       };
     });
   };
@@ -408,13 +604,15 @@ export default function App() {
           const isFinal = level >= 2 || decision === 'rejected';
           const newStatus = decision === 'rejected' ? 'rejected' : isFinal ? 'approved' : 'processing';
 
-          return {
+          const updatedReq: LeaveRequest = {
             ...r,
             chain: updatedChain,
             status: newStatus,
             currentLevel: isFinal ? level : level + 1,
             finalDecisionAt: isFinal ? new Date().toISOString() : null,
           };
+          upsertLeaveRequest(updatedReq).catch(console.error);
+          return updatedReq;
         }
         return r;
       })
@@ -428,65 +626,74 @@ export default function App() {
       setLeaveBalances(prev => {
         const empBal = prev[req.empId];
         if (!empBal) return prev;
-        const b = empBal.balances[req.leaveTypeCode];
-        return {
-          ...prev,
-          [req.empId]: {
-            ...empBal,
-            balances: {
-              ...empBal.balances,
-              [req.leaveTypeCode]: {
-                ...b,
-                used: b.used + req.totalDays,
-                pending: Math.max(0, b.pending - req.totalDays),
-              },
+        const b = empBal.balances[req.leaveTypeCode] || { entitled: 10, used: 0, pending: 0, carried: 0 };
+        const updatedBal: LeaveBalance = {
+          ...empBal,
+          balances: {
+            ...empBal.balances,
+            [req.leaveTypeCode]: {
+              ...b,
+              used: b.used + req.totalDays,
+              pending: Math.max(0, b.pending - req.totalDays),
             },
           },
+        };
+        upsertLeaveBalance(updatedBal).catch(console.error);
+        return {
+          ...prev,
+          [req.empId]: updatedBal,
         };
       });
 
       // Auto-fill Attendance as Leave per PRD LV-7 & ATT-7
-      setAttendanceLogs(prev => [
-        {
-          id: `att-leave-${Date.now()}`,
-          empId: req.empId,
-          empName: req.empName,
-          deptId: req.deptId,
-          sectionId: 'line-3',
-          dateKey: req.fromDate,
-          month: req.fromDate.substring(0, 7),
-          year: 2026,
-          shiftId: 'general',
-          shiftStart: '08:00',
-          shiftEnd: '17:00',
-          inAt: null,
-          outAt: null,
-          punchCount: 0,
-          workedMinutes: 0,
-          lateMinutes: 0,
-          isLate: false,
-          earlyOutMinutes: 0,
-          otMinutes: 0,
-          status: 'leave',
-          leaveRequestId: req.id,
-          leaveTypeId: req.leaveTypeCode,
-          adjusted: false,
-          manualEntry: false,
-          locked: false,
-        },
-        ...prev,
-      ]);
+      const leaveAtt: AttendanceRecord = {
+        id: `att-leave-${Date.now()}`,
+        empId: req.empId,
+        empName: req.empName,
+        deptId: req.deptId,
+        sectionId: 'line-3',
+        dateKey: req.fromDate,
+        month: req.fromDate.substring(0, 7),
+        year: 2026,
+        shiftId: 'general',
+        shiftStart: '08:00',
+        shiftEnd: '17:00',
+        inAt: null,
+        outAt: null,
+        punchCount: 0,
+        workedMinutes: 0,
+        lateMinutes: 0,
+        isLate: false,
+        earlyOutMinutes: 0,
+        otMinutes: 0,
+        status: 'leave',
+        leaveRequestId: req.id,
+        leaveTypeId: req.leaveTypeCode,
+        adjusted: false,
+        manualEntry: false,
+        locked: false,
+      };
+      setAttendanceLogs(prev => [leaveAtt, ...prev]);
+      upsertAttendanceLogs([leaveAtt]).catch(console.error);
     }
   };
 
   const handleCancelLeave = (reqId: string) => {
     setLeaveRequests(prev =>
-      prev.map(r => (r.id === reqId ? { ...r, status: 'cancelled' } : r))
+      prev.map(r => {
+        if (r.id === reqId) {
+          const updated = { ...r, status: 'cancelled' as const };
+          upsertLeaveRequest(updated).catch(console.error);
+          return updated;
+        }
+        return r;
+      })
     );
   };
 
   // Overtime Decision
   const handleDecideOT = (otId: string, approvedMinutes: number, decision: 'approved' | 'rejected') => {
+    updateOvertimeDecision(otId, approvedMinutes, decision, currentUser.empId).catch(console.error);
     setOvertimeRecords(prev =>
       prev.map(r =>
         r.id === otId
@@ -548,9 +755,36 @@ export default function App() {
           locked: false,
         });
       }
-      return newRecords.length > 0 ? [...newRecords, ...prev] : prev;
+      if (newRecords.length > 0) {
+        upsertAttendanceLogs(newRecords).catch(console.error);
+        return [...newRecords, ...prev];
+      }
+      return prev;
     });
   };
+
+  if (!authChecked) {
+    return (
+      <LoadingSplash
+        isOpen={true}
+        initialTheme="black"
+        statusText={locale === 'bn' ? 'সুপাবেজ সেশন যাচাই হচ্ছে...' : 'Checking Supabase Session...'}
+        locale={locale}
+        allowThemeSwitch={false}
+        onDismiss={() => {}}
+      />
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <AuthScreen
+        locale={locale}
+        onToggleLocale={() => setLocale(l => (l === 'en' ? 'bn' : 'en'))}
+        onAuthSuccess={() => {}}
+      />
+    );
+  }
 
   return (
     <div className={`min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-[#FBF6F2] text-[#2A1A1B] flex flex-col font-sans ${locale === 'bn' ? 'locale-bn' : ''}`}>
@@ -610,47 +844,66 @@ export default function App() {
             <span className="hidden xs:inline">{locale === 'bn' ? 'লোডার' : 'Splash'}</span>
           </button>
 
-          {/* 3 Hierarchy Role Switcher (Admin, HOD, Employee) */}
-          <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 p-0.5 sm:p-1 rounded-xl border border-white/15">
-            <button
-              onClick={() => handleSwitchRole('hrManager')}
-              className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentUser.role)
-                  ? 'bg-[#EC1C24] text-white shadow-sm'
-                  : 'text-white/70 hover:text-white'
-              }`}
-              title={locale === 'bn' ? 'এইচআর অ্যাডমিন ভূমিকায় সুইচ করুন' : 'Switch to HR Admin'}
-            >
-              <span>👑</span>
-              <span className="hidden sm:inline">{locale === 'bn' ? 'অ্যাডমিন' : 'Admin'}</span>
-            </button>
+          {/* 3 Hierarchy Role View Switcher (Admin: 3 tabs, HOD: 2 tabs, Employee: Employee only) */}
+          {isRealAdmin || isRealHod ? (
+            <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 p-0.5 sm:p-1 rounded-xl border border-white/15">
+              {isRealAdmin && (
+                <button
+                  onClick={() => handleSwitchRole('superAdmin')}
+                  className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                    ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentUser.role)
+                      ? 'bg-[#EC1C24] text-white shadow-sm'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                  title={locale === 'bn' ? 'অ্যাডমিন ভিউ নির্বাচন করুন' : 'Select Admin View'}
+                >
+                  <span>👑</span>
+                  <span className="hidden sm:inline">{locale === 'bn' ? 'অ্যাডমিন' : 'Admin'}</span>
+                </button>
+              )}
 
-            <button
-              onClick={() => handleSwitchRole('hod')}
-              className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                ['hod', 'supervisor'].includes(currentUser.role)
-                  ? 'bg-[#FF6B57] text-white shadow-sm'
-                  : 'text-white/70 hover:text-white'
-              }`}
-              title={locale === 'bn' ? 'বিভাগীয় প্রধান (HOD) ভূমিকায় সুইচ করুন' : 'Switch to HOD'}
-            >
-              <span>👔</span>
-              <span className="hidden sm:inline">{locale === 'bn' ? 'এইচওডি' : 'HOD'}</span>
-            </button>
+              <button
+                onClick={() => handleSwitchRole('hod')}
+                className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                  ['hod', 'supervisor'].includes(currentUser.role)
+                    ? 'bg-[#FF6B57] text-white shadow-sm'
+                    : 'text-white/70 hover:text-white'
+                }`}
+                title={locale === 'bn' ? 'এইচওডি (HOD) ভিউ নির্বাচন করুন' : 'Select HOD View'}
+              >
+                <span>👔</span>
+                <span className="hidden sm:inline">{locale === 'bn' ? 'এইচওডি' : 'HOD'}</span>
+              </button>
 
-            <button
-              onClick={() => handleSwitchRole('employee')}
-              className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                ['employee', 'accounts'].includes(currentUser.role)
-                  ? 'bg-white text-[#0D0D0D] shadow-sm'
-                  : 'text-white/70 hover:text-white'
-              }`}
-              title={locale === 'bn' ? 'সাধারণ কর্মী ভূমিকায় সুইচ করুন' : 'Switch to Employee'}
-            >
+              <button
+                onClick={() => handleSwitchRole('employee')}
+                className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                  ['employee', 'accounts'].includes(currentUser.role)
+                    ? 'bg-white text-[#0D0D0D] shadow-sm'
+                    : 'text-white/70 hover:text-white'
+                }`}
+                title={locale === 'bn' ? 'এমপ্লয়ী ভিউ নির্বাচন করুন' : 'Select Employee View'}
+              >
+                <span>👤</span>
+                <span className="hidden sm:inline">{locale === 'bn' ? 'এমপ্লয়ী' : 'Employee'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="px-2.5 py-1 rounded-xl bg-white/10 border border-white/15 text-[11px] font-bold text-white/90 flex items-center gap-1">
               <span>👤</span>
-              <span className="hidden sm:inline">{locale === 'bn' ? 'এমপ্লয়ী' : 'Employee'}</span>
-            </button>
-          </div>
+              <span>{locale === 'bn' ? 'এমপ্লয়ী' : 'Employee'}</span>
+            </div>
+          )}
+
+          {/* Sign Out Button */}
+          <button
+            onClick={handleSignOut}
+            className="px-2 py-1 rounded-lg bg-white/10 hover:bg-[#EC1C24] text-white/80 hover:text-white text-[11px] font-bold transition flex items-center gap-1"
+            title={locale === 'bn' ? 'সাইন আউট' : 'Sign Out'}
+          >
+            <LogOut className="w-3 h-3" />
+            <span className="hidden md:inline">{locale === 'bn' ? 'লগআউট' : 'Logout'}</span>
+          </button>
 
           {/* View Mode Switcher (Web Cockpit vs Mobile Super-App) */}
           <div className="inline-flex p-0.5 bg-white/10 rounded-lg">
@@ -1036,9 +1289,9 @@ export default function App() {
               </div>
 
               <button
-                onClick={() => handleSwitchRole('employee')}
+                onClick={handleSignOut}
                 className="p-1.5 hover:bg-white/10 rounded-lg text-white/50 hover:text-white"
-                title="Switch User"
+                title={locale === 'bn' ? 'লগআউট' : 'Sign Out'}
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -1116,6 +1369,7 @@ export default function App() {
                 permissions={rolePermissions}
                 onUpdatePermissions={handleUpdateRolePermissions}
                 currentRole={currentUser.role}
+                currentUid={authProfile?.uid}
                 onSwitchRole={handleSwitchRole}
                 locale={locale}
               />
@@ -1147,6 +1401,8 @@ export default function App() {
                 currentRole={currentUser.role}
                 locale={locale}
                 currentEmpId={currentUser.empId}
+                employees={employees}
+                attendanceLogs={attendanceLogs}
                 onRequestAdjustment={() => handleOpenAdjustmentRequest(attendanceLogs[0])}
                 onNavigateLeaves={() => setActiveNav('leaves')}
               />
@@ -1159,40 +1415,39 @@ export default function App() {
                 locale={locale}
                 attendanceLogs={attendanceLogs}
                 employees={employees}
-                shifts={INITIAL_SHIFTS}
+                shifts={shifts}
                 canManualEntry={canAccess('manual_attendance_entry')}
                 canViewTeam={canAccess('view_team_attendance')}
                 canViewBiometricLogs={canAccess('view_biometric_logs')}
                 onRequestAdjustment={handleOpenAdjustmentRequest}
                 onManualAttendanceSave={rec => {
-                  setAttendanceLogs(prev => [
-                    {
-                      id: `att-manual-${Date.now()}`,
-                      empId: rec.empId || '20045',
-                      empName: rec.empName || 'Employee',
-                      deptId: rec.deptId || 'casting',
-                      sectionId: 'line-1',
-                      dateKey: rec.dateKey || '2026-10-30',
-                      month: '2026-10',
-                      year: 2026,
-                      shiftId: 'general',
-                      shiftStart: '08:00',
-                      shiftEnd: '17:00',
-                      inAt: rec.inAt || '08:00',
-                      outAt: rec.outAt || '17:00',
-                      punchCount: 2,
-                      workedMinutes: 480,
-                      lateMinutes: 0,
-                      isLate: false,
-                      earlyOutMinutes: 0,
-                      otMinutes: 0,
-                      status: 'present',
-                      adjusted: true,
-                      manualEntry: true,
-                      locked: false,
-                    },
-                    ...prev,
-                  ]);
+                  const newAtt: AttendanceRecord = {
+                    id: `att-manual-${Date.now()}`,
+                    empId: rec.empId || '20045',
+                    empName: rec.empName || 'Employee',
+                    deptId: rec.deptId || 'casting',
+                    sectionId: 'line-1',
+                    dateKey: rec.dateKey || '2026-10-30',
+                    month: (rec.dateKey || '2026-10-30').slice(0, 7),
+                    year: Number((rec.dateKey || '2026-10-30').slice(0, 4)) || 2026,
+                    shiftId: 'general',
+                    shiftStart: '08:00',
+                    shiftEnd: '17:00',
+                    inAt: rec.inAt || '08:00',
+                    outAt: rec.outAt || '17:00',
+                    punchCount: 2,
+                    workedMinutes: 480,
+                    lateMinutes: 0,
+                    isLate: false,
+                    earlyOutMinutes: 0,
+                    otMinutes: 0,
+                    status: 'present',
+                    adjusted: true,
+                    manualEntry: true,
+                    locked: false,
+                  };
+                  setAttendanceLogs(prev => [newAtt, ...prev]);
+                  upsertAttendanceLogs([newAtt]).catch(console.error);
                 }}
               />
             )}
@@ -1203,7 +1458,7 @@ export default function App() {
                 currentRole={currentUser.role}
                 locale={locale}
                 employees={employees}
-                leaveTypes={INITIAL_LEAVE_TYPES}
+                leaveTypes={leaveTypes}
                 leaveBalances={leaveBalances}
                 leaveRequests={leaveRequests}
                 canApproveLeave={canAccess('hod_approve_leave') || canAccess('hr_approve_leave')}
@@ -1228,24 +1483,27 @@ export default function App() {
 
             {activeNav === 'schedules' && (
               <ShiftsAndRoster
-                shifts={INITIAL_SHIFTS}
-                holidays={INITIAL_HOLIDAYS_2026}
+                shifts={shifts}
+                holidays={holidays}
                 employees={employees}
                 currentRole={currentUser.role}
                 locale={locale}
                 onUpdateWeeklyOff={(empId, weekday) => {
                   setEmployees(prev =>
-                    prev.map(e =>
-                      e.empId === empId
-                        ? {
-                            ...e,
-                            schedule: {
-                              ...e.schedule,
-                              weeklyOff: { mode: 'weekday', weekday },
-                            },
-                          }
-                        : e
-                    )
+                    prev.map(e => {
+                      if (e.empId === empId) {
+                        const updated: Employee = {
+                          ...e,
+                          schedule: {
+                            ...e.schedule,
+                            weeklyOff: { mode: 'weekday', weekday },
+                          },
+                        };
+                        upsertEmployee(updated).catch(console.error);
+                        return updated;
+                      }
+                      return e;
+                    })
                   );
                   alert(locale === 'bn' ? 'সাপ্তাহিক ছুটি সফলভাবে পরিবর্তন করা হয়েছে।' : 'Weekly off updated.');
                 }}
@@ -1256,13 +1514,21 @@ export default function App() {
               <EmployeeManagement
                 employees={employees}
                 locale={locale}
-                onAddEmployee={newEmp => setEmployees(prev => [newEmp, ...prev])}
-                onAddLeaveBalance={newBal =>
+                onAddEmployee={newEmp => {
+                  setEmployees(prev => [newEmp, ...prev]);
+                  upsertEmployee(newEmp).catch(console.error);
+                }}
+                onDeleteEmployee={empId => {
+                  setEmployees(prev => prev.filter(e => e.empId !== empId));
+                  deleteEmployeeById(empId).catch(console.error);
+                }}
+                onAddLeaveBalance={newBal => {
                   setLeaveBalances(prev => ({
                     ...prev,
                     [newBal.empId]: newBal,
-                  }))
-                }
+                  }));
+                  upsertLeaveBalance(newBal).catch(console.error);
+                }}
                 onNavigateSettings={() => setActiveNav('permissions')}
               />
             )}
@@ -1277,23 +1543,21 @@ export default function App() {
                 canLock={canAccess('execute_month_lock')}
                 onToggleMonthLock={(locked, reason) => {
                   setIsMonthLocked(locked);
-                  // Audit
-                  setAuditLogs(prev => [
-                    {
-                      id: `aud-${Date.now()}`,
-                      actorEmpId: currentUser.empId,
-                      actorName: currentUser.nameEn,
-                      actorRole: currentUser.role,
-                      action: locked ? 'month.lock' : 'month.reopen',
-                      targetCollection: 'attendanceMonths',
-                      targetId: '2026-10',
-                      details: locked
-                        ? 'Locked and sealed October 2026 attendance records.'
-                        : `Reopened October 2026. Reason: ${reason}`,
-                      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
-                    },
-                    ...prev,
-                  ]);
+                  const aud: AuditLogItem = {
+                    id: `aud-${Date.now()}`,
+                    actorEmpId: currentUser.empId,
+                    actorName: currentUser.nameEn,
+                    actorRole: currentUser.role,
+                    action: locked ? 'month.lock' : 'month.reopen',
+                    targetCollection: 'attendanceMonths',
+                    targetId: '2026-10',
+                    details: locked
+                      ? 'Locked and sealed October 2026 attendance records.'
+                      : `Reopened October 2026. Reason: ${reason}`,
+                    timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
+                  };
+                  setAuditLogs(prev => [aud, ...prev]);
+                  insertAuditLog(aud).catch(console.error);
                 }}
               />
             )}
@@ -1304,14 +1568,18 @@ export default function App() {
                 notifications={notifications}
                 locale={locale}
                 currentRole={currentUser.role}
-                onMarkNotificationRead={id =>
+                onMarkNotificationRead={id => {
                   setNotifications(prev =>
                     prev.map(n => (n.id === id ? { ...n, isRead: true } : n))
-                  )
-                }
-                onMarkAllRead={() =>
-                  setNotifications(prev => prev.map(n => ({ ...n, isRead: true })))
-                }
+                  );
+                  markNotificationRead(id).catch(console.error);
+                }}
+                onMarkAllRead={() => {
+                  setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                  notifications.forEach(n => {
+                    if (!n.isRead) markNotificationRead(n.id).catch(console.error);
+                  });
+                }}
               />
             )}
 

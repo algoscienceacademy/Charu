@@ -1,0 +1,61 @@
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co';
+const supabaseAnonKey =
+  import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+  },
+});
+
+/**
+ * Upload a File or base64 data URL to Supabase Storage ('avatars' or 'documents')
+ * and return its public URL.
+ */
+export async function uploadFileToStorage(
+  bucket: 'avatars' | 'documents',
+  filePath: string,
+  fileOrDataUrl: File | Blob | string
+): Promise<string> {
+  let payload: Blob | File;
+  let contentType = 'application/octet-stream';
+
+  if (typeof fileOrDataUrl === 'string') {
+    if (!fileOrDataUrl.startsWith('data:')) {
+      return fileOrDataUrl; // Already a URL
+    }
+    const [header, b64] = fileOrDataUrl.split(',');
+    const mimeMatch = header.match(/data:([^;]+);/);
+    contentType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    payload = new Blob([bytes], { type: contentType });
+  } else {
+    payload = fileOrDataUrl;
+    if (fileOrDataUrl instanceof File && fileOrDataUrl.type) {
+      contentType = fileOrDataUrl.type;
+    }
+  }
+
+  const cleanPath = filePath.replace(/^\/+/, '');
+  const { error } = await supabase.storage.from(bucket).upload(cleanPath, payload, {
+    contentType,
+    upsert: true,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  const { data } = supabase.storage.from(bucket).getPublicUrl(cleanPath);
+  return data.publicUrl;
+}

@@ -6,7 +6,7 @@
  * Conforms to PRD §5.6, §5.13 and Technical Architecture
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Fingerprint,
   ScanFace,
@@ -37,13 +37,13 @@ import {
   RawBiometricLog,
   BiometricTerminal,
   BIOMETRIC_TERMINALS,
-  generate30DaysBiometricLogs,
   getBiometricStats,
   downloadBiometricLogsCSV,
   BiometricVerifyMode,
   BiometricPunchState,
   BiometricSyncStatus,
 } from '../data/biometricLogsData';
+import { fetchBiometricLogs } from '../services/supabaseService';
 import { toBanglaDigits } from '../data/translations';
 
 interface BiometricLogsProps {
@@ -59,8 +59,56 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
   currentRole,
   currentEmpId,
 }) => {
-  // Generate initial 30 days dataset
-  const [logs, setLogs] = useState<RawBiometricLog[]>(() => generate30DaysBiometricLogs(employees));
+  // Fetch real biometric logs from Supabase
+  const [logs, setLogs] = useState<RawBiometricLog[]>([]);
+
+  const loadBiometricsFromSupabase = async () => {
+    setIsRefreshing(true);
+    try {
+      const rows = await fetchBiometricLogs();
+      const mapped: RawBiometricLog[] = rows.map((r: any) => {
+        const emp = employees.find(e => e.empId === r.emp_id || e.deviceCode === r.device_code);
+        const terminal = BIOMETRIC_TERMINALS.find(t => t.id === r.device_sn) || BIOMETRIC_TERMINALS[0];
+        const timePart = (r.punch_time || '').split(' ')[1] || '08:00:00';
+        const vMode = (['fingerprint', 'face', 'rfid', 'palm'].includes(String(r.verify_mode).toLowerCase())
+          ? String(r.verify_mode).toLowerCase()
+          : 'fingerprint') as BiometricVerifyMode;
+        return {
+          id: r.id,
+          punchTime: r.punch_time,
+          dateKey: r.date_key,
+          timeStr: timePart,
+          empId: r.emp_id,
+          empNameEn: emp?.nameEn || r.emp_name || `User #${r.emp_id}`,
+          empNameBn: emp?.nameBn || r.emp_name || `কর্মী #${r.emp_id}`,
+          deptId: emp?.employment?.deptId || r.dept_id || 'casting',
+          deptNameEn: emp?.employment?.deptName || 'Casting & Moulding',
+          deptNameBn: emp?.employment?.deptName || 'কাস্টিং ও মোল্ডিং',
+          avatarUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100',
+          deviceId: terminal.id,
+          deviceNameEn: terminal.nameEn,
+          deviceNameBn: terminal.nameBn,
+          terminalLocationEn: terminal.locationEn,
+          terminalLocationBn: terminal.locationBn,
+          ipAddress: terminal.ip,
+          verifyMode: vMode,
+          punchState: r.status_code === 1 ? 'check_out' : 'check_in',
+          syncStatus: 'synced',
+          deviceUserId: r.device_code || r.emp_id,
+          matchScore: 98,
+        };
+      });
+      setLogs(mapped);
+    } catch (err) {
+      console.error('Failed to fetch biometric logs from Supabase:', err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadBiometricsFromSupabase();
+  }, [employees]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showTerminalModal, setShowTerminalModal] = useState(false);
   const [selectedLogForDetail, setSelectedLogForDetail] = useState<RawBiometricLog | null>(null);

@@ -36,6 +36,7 @@ import {
   Settings,
   ChevronDown,
   FileBadge,
+  Trash2,
 } from 'lucide-react';
 import { Employee, LeaveBalance, Locale } from '../types';
 import { BANGLADESH_DISTRICTS, BANGLADESH_DIVISIONS } from '../data/districts';
@@ -55,11 +56,14 @@ import {
   loadMasterOrgConfig,
   toBanglaNumber,
 } from '../utils/onboardingRules';
+import { uploadFileToStorage } from '../lib/supabase';
+import { createAuthUserViaServer } from '../services/supabaseService';
 
 interface EmployeeManagementProps {
   employees: Employee[];
   locale: Locale;
   onAddEmployee: (emp: Employee) => void;
+  onDeleteEmployee?: (empId: string) => void;
   onAddLeaveBalance?: (balance: LeaveBalance) => void;
   onNavigateSettings?: () => void;
 }
@@ -68,6 +72,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   employees,
   locale,
   onAddEmployee,
+  onDeleteEmployee,
   onAddLeaveBalance,
   onNavigateSettings,
 }) => {
@@ -456,6 +461,39 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         leaveApproverName,
       },
     };
+
+    // Upload photo to Supabase Storage if it's a base64 data URI, and provision Auth user
+    if (newEmployee.photoUrl && newEmployee.photoUrl.startsWith('data:')) {
+      uploadFileToStorage('avatars', `employees/${newEmployee.empId}.jpg`, newEmployee.photoUrl)
+        .then(publicUrl => {
+          onAddEmployee({ ...newEmployee, photoUrl: publicUrl });
+        })
+        .catch(console.error);
+    }
+
+    const mappedRole =
+      accessTag === 'admin' ? 'hrManager' : accessTag === 'hod' ? 'hod' : 'employee';
+    const authEmail =
+      newEmployee.workEmail && newEmployee.workEmail.includes('@')
+        ? newEmployee.workEmail
+        : `${newEmployee.empId}@charu.com`;
+    const authPassword =
+      newEmployee.loginCredentials?.password && newEmployee.loginCredentials.password.length >= 6
+        ? newEmployee.loginCredentials.password
+        : `Charu@${newEmployee.empId}`;
+
+    createAuthUserViaServer({
+      email: authEmail,
+      password: authPassword,
+      empId: newEmployee.empId,
+      nameEn: newEmployee.nameEn,
+      nameBn: newEmployee.nameBn,
+      role: mappedRole,
+      deptId: newEmployee.employment.deptId,
+      deptNameEn: newEmployee.employment.deptName,
+      deptNameBn: newEmployee.employment.deptName,
+      avatarUrl: newEmployee.photoUrl,
+    }).catch(console.error);
 
     onAddEmployee(newEmployee);
 
@@ -1696,9 +1734,25 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                         </div>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#1E1314] text-white text-xs font-black shrink-0">
-                      #{toBanglaNumber(emp.empId)}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#1E1314] text-white text-xs font-black">
+                        #{toBanglaNumber(emp.empId)}
+                      </span>
+                      {onDeleteEmployee && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(locale === 'bn' ? `${emp.nameBn} (#${emp.empId}) কে ডিলিট করবেন?` : `Delete ${emp.nameEn} (#${emp.empId})?`)) {
+                              onDeleteEmployee(emp.empId);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition"
+                          title={locale === 'bn' ? 'ডিলিট করুন' : 'Delete Employee'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs font-bold bg-white p-3 rounded-xl border border-[#E6DCD2]">
