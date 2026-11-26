@@ -1,10 +1,66 @@
 import { createClient } from '@supabase/supabase-js';
-import { DEFAULT_USER_ZKTECO_CONFIG, analyzeZktecoNetworkReadiness } from '../../src/utils/zktecoProtocol';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const DEFAULT_CONFIG = {
+  deviceName: 'Charu Ceramic Factory Main Gate (ZKTeco ADMS)',
+  deviceId: 1,
+  serialNumber: 'ZK-205-ADMS',
+  ipAddress: '192.168.3.205',
+  subnetMask: '255.255.255.0',
+  gateway: '192.168.3.1',
+  dns: '8.8.8.8',
+  tcpPort: 4370,
+  httpsEnabled: true,
+  serialPort: 'No Using',
+  baudrate: 115200,
+  serverMode: 'ADMS',
+  enableDomainName: true,
+  currentCloudServerAddress: 'charuhr.vercel.app',
+  currentCloudServerPort: 443,
+  timezoneOffsetHours: 6,
+};
+
+function analyzeReadiness(config: any) {
+  const isLocalServerIp =
+    config.currentCloudServerAddress.startsWith('192.168.') ||
+    config.currentCloudServerAddress.startsWith('10.') ||
+    config.currentCloudServerAddress.startsWith('172.');
+
+  const hasSubnetMismatch =
+    isLocalServerIp &&
+    config.currentCloudServerAddress !== config.ipAddress &&
+    !config.currentCloudServerAddress.startsWith('192.168.3.');
+
+  if (hasSubnetMismatch) {
+    return {
+      deviceSubnetPrefix: '192.168.3.x',
+      configuredServerSubnetPrefix: config.currentCloudServerAddress,
+      hasSubnetMismatch: true,
+      hasInternetDns: true,
+      supportsAdmsCloudPush: true,
+      summaryBn: `সাবনেট অমিল শনাক্ত হয়েছে: মেশিনের IP 192.168.3.x, কিন্তু Cloud Server দেওয়া আছে ${config.currentCloudServerAddress}।`,
+      summaryEn: `Subnet mismatch detected: ${config.ipAddress} vs ${config.currentCloudServerAddress}`,
+      recommendedActionBn: 'মেশিনে Cloud Server Address হিসেবে charuhr.vercel.app দিন।',
+      recommendedActionEn: 'Set Cloud Server Address to charuhr.vercel.app.',
+    };
+  }
+
+  return {
+    deviceSubnetPrefix: '192.168.3.x',
+    configuredServerSubnetPrefix: 'charuhr.vercel.app',
+    hasSubnetMismatch: false,
+    hasInternetDns: true,
+    supportsAdmsCloudPush: true,
+    summaryBn: `মেশিনটি ADMS ক্লাউড পুশ মোডে প্রস্তুত (192.168.3.205, Gateway 192.168.3.1, DNS 8.8.8.8)।`,
+    summaryEn: `Device is ready for ADMS Cloud Push.`,
+    recommendedActionBn: 'মেশিনে ডোমেইন ও পোর্ট সেট করার ৩০ সেকেন্ডের মধ্যে হার্টবিট অটো-কানেক্ট হয়ে যাবে।',
+    recommendedActionEn: 'Device will auto-connect within 30 seconds.',
+  };
+}
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -19,13 +75,11 @@ export default async function handler(req: any, res: any) {
   const detectedBaseUrl = 'https://charuhr.vercel.app';
 
   try {
-    // 1. Fetch devices from zkteco_devices
     const { data: devices } = await supabase
       .from('zkteco_devices')
       .select('*')
       .order('last_heartbeat_at', { ascending: false });
 
-    // 2. Fetch latest punches from biometric_logs
     const { data: punches } = await supabase
       .from('biometric_logs')
       .select('*')
@@ -65,18 +119,10 @@ export default async function handler(req: any, res: any) {
       (d: any) => nowMs - new Date(d.lastHeartbeatAt).getTime() <= 5 * 60 * 1000
     );
 
-    const config = {
-      ...DEFAULT_USER_ZKTECO_CONFIG,
-      httpsEnabled: true,
-      enableDomainName: true,
-      currentCloudServerAddress: 'charuhr.vercel.app',
-      currentCloudServerPort: 443,
-    };
-
     return res.status(200).json({
       ok: true,
-      config,
-      diagnosis: analyzeZktecoNetworkReadiness(config),
+      config: DEFAULT_CONFIG,
+      diagnosis: analyzeReadiness(DEFAULT_CONFIG),
       cloudConnection: {
         baseUrl: detectedBaseUrl,
         domain: detectedDomain,
