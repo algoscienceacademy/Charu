@@ -100,7 +100,12 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const allMonthLogs = attendanceLogs
     .filter(l => l.month === selectedMonth)
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const myLogs = personalMonthLogs.length > 0 ? personalMonthLogs : allMonthLogs;
+  const myLogs =
+    personalMonthLogs.length > 0
+      ? personalMonthLogs
+      : allMonthLogs.length > 0
+      ? allMonthLogs
+      : attendanceLogs;
 
   // Today log
   const todayRecord = myLogs.find(l => l.dateKey === bdToday) || myLogs[0];
@@ -377,64 +382,76 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDE4DC]">
-                  {myLogs.map(rec => {
-                    const isLate = rec.isLate && !rec.adjusted;
-                    return (
-                      <tr key={rec.id} className="hover:bg-[#FBF6F2]/60 transition">
-                        <td className="p-3.5 font-bold text-[#2A1A1B]">
-                          {formatLocalizedDate(rec.dateKey, locale)}
-                        </td>
-                        <td className="p-3.5 text-[#8C7B7C] uppercase">{rec.shiftId}</td>
-                        <td className="p-3.5 font-semibold text-[#2A1A1B]">{rec.inAt || '-'}</td>
-                        <td className="p-3.5 font-semibold text-[#2A1A1B]">{rec.outAt || '-'}</td>
-                        <td className="p-3.5">
-                          {isLate ? (
-                            <span className="text-[#EC1C24] font-bold">
-                              {toBanglaDigits(rec.lateMinutes)} min
-                            </span>
-                          ) : rec.adjusted ? (
-                            <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
-                              {locale === 'bn' ? 'সংশোধিত' : 'Adjusted'}
-                            </span>
-                          ) : (
-                            <span className="text-gray-400">0</span>
-                          )}
-                        </td>
-                        <td className="p-3.5 font-bold text-[#EC1C24]">
-                          {rec.otMinutes > 0 ? `${rec.otMinutes}m` : '-'}
-                        </td>
-                        <td className="p-3.5">
-                          <span
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${
-                              rec.status === 'present'
-                                ? 'bg-[#E7F6EC] text-[#15803D]'
-                                : isLate
-                                ? 'bg-[#FDE8E9] text-[#EC1C24]'
-                                : rec.status === 'leave'
-                                ? 'bg-[#EDE9FE] text-[#6D28D9]'
-                                : 'bg-[#FEE2E2] text-[#B91C1C]'
-                            }`}
-                          >
+                  {myLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="text-center py-8 text-[#8C7B7C]">
+                        {locale === 'bn' ? 'কোনো হাজিরা রেকর্ড পাওয়া যায়নি' : 'No attendance records found'}
+                      </td>
+                    </tr>
+                  ) : (
+                    myLogs.map(rec => {
+                      const isLate = rec.isLate && !rec.adjusted;
+                      return (
+                        <tr key={rec.id} className="hover:bg-[#FBF6F2]/60 transition">
+                          <td className="p-3.5 font-bold text-[#2A1A1B]">
+                            <div>{formatLocalizedDate(rec.dateKey, locale)}</div>
+                            {viewEmpId === 'all' && (
+                              <div className="text-[10px] text-[#8C7B7C] font-normal">
+                                #{rec.empId} — {rec.empName}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-[#8C7B7C] uppercase">{rec.shiftId}</td>
+                          <td className="p-3.5 font-semibold text-[#2A1A1B]">{rec.inAt || '-'}</td>
+                          <td className="p-3.5 font-semibold text-[#2A1A1B]">{rec.outAt || '-'}</td>
+                          <td className="p-3.5">
+                            {isLate ? (
+                              <span className="text-[#EC1C24] font-bold">
+                                {toBanglaDigits(rec.lateMinutes)} min
+                              </span>
+                            ) : rec.adjusted ? (
+                              <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
+                                {locale === 'bn' ? 'সংশোধিত' : 'Adjusted'}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">0</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 font-bold text-[#EC1C24]">
+                            {rec.otMinutes > 0 ? `${rec.otMinutes}m` : '-'}
+                          </td>
+                          <td className="p-3.5">
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${
                                 rec.status === 'present'
-                                  ? 'bg-[#15803D]'
+                                  ? 'bg-[#E7F6EC] text-[#15803D]'
                                   : isLate
-                                  ? 'bg-[#EC1C24]'
-                                  : 'bg-[#B91C1C]'
+                                  ? 'bg-[#FDE8E9] text-[#EC1C24]'
+                                  : rec.status === 'leave'
+                                  ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                                  : 'bg-[#FEE2E2] text-[#B91C1C]'
                               }`}
-                            />
-                            {rec.status === 'present'
-                              ? locale === 'bn'
-                                ? 'উপস্থিত'
-                                : 'Present'
-                              : isLate
-                              ? locale === 'bn'
-                                ? 'দেরি'
-                                : 'Late'
-                              : rec.status}
-                          </span>
-                        </td>
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  rec.status === 'present'
+                                    ? 'bg-[#15803D]'
+                                    : isLate
+                                    ? 'bg-[#EC1C24]'
+                                    : 'bg-[#B91C1C]'
+                                }`}
+                              />
+                              {rec.status === 'present'
+                                ? locale === 'bn'
+                                  ? 'উপস্থিত'
+                                  : 'Present'
+                                : isLate
+                                ? locale === 'bn'
+                                  ? 'দেরি'
+                                  : 'Late'
+                                : rec.status}
+                            </span>
+                          </td>
                         <td className="p-3.5 text-right">
                           {isLate ? (
                             <button
@@ -454,7 +471,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                )}
                 </tbody>
               </table>
             </div>
@@ -702,6 +720,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           currentRole={currentRole}
           locale={locale}
           currentEmpId={currentEmpId}
+          employees={employees}
+          attendanceLogs={attendanceLogs}
           onRequestAdjustment={() => {
             if (todayRecord) onRequestAdjustment(todayRecord);
           }}

@@ -465,11 +465,15 @@ function ingestZktecoPunches(
   const existingIds = new Set(zktecoState.livePunches.map(p => p.id));
   const newOnes = parsed.filter(p => !existingIds.has(p.id));
 
+  // Persist all parsed punches to Supabase attendance logs and biometric logs
+  for (const p of parsed) {
+    persistPunchToSupabaseAttendance(p, cleanSn, source).catch(err => {
+      console.error('ZKTeco -> Supabase attendance persist error:', err);
+    });
+  }
+
   if (newOnes.length > 0) {
     zktecoState.livePunches = [...newOnes, ...zktecoState.livePunches].slice(0, 500);
-    for (const p of newOnes) {
-      persistPunchToSupabaseAttendance(p, cleanSn, source);
-    }
   }
 
   recordZktecoHeartbeat(
@@ -478,14 +482,14 @@ function ingestZktecoPunches(
     source === 'LAN_BRIDGE_PUSH' ? 'ADMS via Local LAN Bridge' : 'ADMS Direct Cloud Push'
   );
   if (zktecoState.connectedDevices[cleanSn]) {
-    zktecoState.connectedDevices[cleanSn].totalPunchesReceived += newOnes.length;
+    zktecoState.connectedDevices[cleanSn].totalPunchesReceived += parsed.length;
   }
   saveZktecoState(zktecoState);
 
   return {
     parsedCount: parsed.length,
     addedCount: newOnes.length,
-    punches: newOnes,
+    punches: parsed,
   };
 }
 
@@ -548,11 +552,24 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', TRUST_PROXY);
 
-  // Security Headers & Optional Factory LAN Subnet Allowlist
+  // Security Headers, CORS & Optional Factory LAN Subnet Allowlist
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const origin = req.headers.origin;
+    if (origin && (origin === 'https://charuhr.vercel.app' || origin.endsWith('.vercel.app') || origin.includes('localhost') || origin.includes('127.0.0.1'))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+
     const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (!isAuthorizedLanIp(remoteIp)) {
       res.status(403).json({ ok: false, error: 'Access restricted to authorized factory LAN / VPN.' });

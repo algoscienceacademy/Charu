@@ -157,7 +157,11 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
   // Build real live attendance entries from Supabase employees & attendanceLogs
   const liveEntries: LiveAttendanceEntry[] = useMemo(() => {
-    const logsForDate = attendanceLogs.filter(l => l.dateKey === selectedDate);
+    let logsForDate = attendanceLogs.filter(l => l.dateKey === selectedDate);
+    if (logsForDate.length === 0 && attendanceLogs.length > 0) {
+      const latestDate = attendanceLogs[0].dateKey;
+      logsForDate = attendanceLogs.filter(l => l.dateKey === latestDate);
+    }
     if (employees.length === 0 && logsForDate.length === 0) return [];
 
     const entries: LiveAttendanceEntry[] = [];
@@ -172,6 +176,18 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
           : emp?.employment?.type === 'contract'
             ? 'casual'
             : 'worker';
+
+      const gateName =
+        log.deptId === 'casting'
+          ? 'গেট ৩ (কাস্টিং)'
+          : log.deptId === 'packing'
+            ? 'গেট ৪ (প্যাকেজিং)'
+            : log.deptId === 'kiln'
+              ? 'গেট ৫ (কিলন)'
+              : log.deptId === 'workshop'
+                ? 'গেট ২ (ওয়ার্কশপ)'
+                : 'গেট ১ (এডমিন)';
+
       entries.push({
         id: log.id,
         empId: log.empId,
@@ -198,7 +214,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         status: log.status === 'late' ? 'late' : log.status === 'leave' ? 'leave' : log.status === 'absent' ? 'absent' : log.status === 'weeklyOff' ? 'weeklyOff' : 'present',
         isLate: log.isLate,
         lateMinutes: log.lateMinutes,
-        terminal: 'ZKTeco ADMS',
+        terminal: gateName,
         todayWorkedMinutes: log.workedMinutes,
       });
     }
@@ -294,10 +310,14 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
   // Chronological arrivals for Live Location stream ("কে কার আগে আসছে, কে পরে আসছে")
   const liveArrivalEntries = useMemo(() => {
-    const arrived = liveEntries.filter(e => e.inAt !== null);
+    const arrived = liveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '');
     const sorted = sortChronologicalArrivals(arrived);
-    if (selectedTerminalFilter === 'all') return sorted;
-    return sorted.filter(e => e.terminal.toLowerCase().includes(selectedTerminalFilter.toLowerCase()));
+    if (!selectedTerminalFilter || selectedTerminalFilter === 'all') return sorted;
+    return sorted.filter(e => {
+      const term = (e.terminal || '').toLowerCase();
+      const filter = selectedTerminalFilter.toLowerCase();
+      return term.includes(filter) || filter.includes(term);
+    });
   }, [liveEntries, selectedTerminalFilter]);
 
   // Related manpower entries displayed directly below the Manpower Summary Dashboard
