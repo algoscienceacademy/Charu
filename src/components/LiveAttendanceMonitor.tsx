@@ -103,7 +103,9 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   const [selectedSection, setSelectedSection] = useState<string>('all');
   const [selectedCadre, setSelectedCadre] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>('2026-10-30');
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Reset all admin filters back to factory-wide total overview
@@ -199,6 +201,47 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         terminal: 'ZKTeco ADMS',
         todayWorkedMinutes: log.workedMinutes,
       });
+    }
+
+    // Also include remaining employees as absent for total headcount accuracy
+    for (const emp of employees) {
+      if (!seenEmpIds.has(emp.empId)) {
+        const cadre: EmployeeCadre =
+          emp.accessTag === 'hod' || emp.accessTag === 'admin' || emp.accessTag === 'officer'
+            ? 'officer'
+            : emp.employment?.type === 'contract'
+              ? 'casual'
+              : 'worker';
+        entries.push({
+          id: `absent-${emp.empId}-${selectedDate}`,
+          empId: emp.empId,
+          deviceCode: emp.deviceCode || emp.empId,
+          nameEn: emp.nameEn,
+          nameBn: emp.nameBn,
+          photoUrl: emp.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+          deptId: emp.employment.deptId || 'casting',
+          deptNameEn: emp.employment.deptName || 'Casting',
+          deptNameBn: emp.employment.deptName || 'কাস্টিং',
+          sectionId: emp.employment.sectionId || 'casting',
+          sectionNameEn: emp.employment.sectionName || 'Casting Line',
+          sectionNameBn: emp.employment.sectionName || 'কাস্টিং লাইন',
+          designationNameEn: emp.employment.designationName || 'Worker',
+          designationNameBn: emp.employment.designationName || 'কর্মী',
+          designationLevel: cadre === 'officer' ? 3 : 6,
+          cadre,
+          shiftId: 'general',
+          shiftNameEn: 'General Shift',
+          shiftNameBn: 'জেনারেল শিফট',
+          shiftSchedule: '08:00 - 17:00',
+          inAt: null,
+          outAt: null,
+          status: 'absent',
+          isLate: false,
+          lateMinutes: 0,
+          terminal: 'No Punch',
+          todayWorkedMinutes: 0,
+        });
+      }
     }
 
     return entries;

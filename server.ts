@@ -5,10 +5,12 @@
  * Charu HCM Full-Stack Server (Express + Vite Middleware + National NID/BDRIS & AI OCR Gateway)
  */
 
-import express from 'express';
+import express, { Express, Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
+import net from 'net';
 import crypto from 'crypto';
+import { createRequire } from 'module';
 import pg from 'pg';
 import nodemailer from 'nodemailer';
 import { createServer as createViteServer } from 'vite';
@@ -39,7 +41,132 @@ import {
 
 dotenv.config();
 
-const PORT = 3000;
+const HOST = process.env.HOST || '0.0.0.0';
+const PORT = Number(process.env.PORT || 3000);
+const ADMS_HOST = process.env.ADMS_HOST || HOST;
+const ADMS_PORT = Number(process.env.ADMS_PORT || 8580);
+const TRUST_PROXY = Number(process.env.TRUST_PROXY || 1);
+const ENFORCE_LAN_ALLOWLIST = process.env.ENFORCE_LAN_ALLOWLIST === 'true';
+const ALLOWED_LAN_SUBNETS = (
+  process.env.ALLOWED_LAN_SUBNETS || '127.0.0.1,::1,192.168.1.,192.168.3.,10.,172.16.'
+)
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+function resolveBaseUrl(req: Request): string {
+  if (process.env.APP_URL && process.env.APP_URL.trim()) {
+    return process.env.APP_URL.trim().replace(/\/+$/, '');
+  }
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || `${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`).split(',')[0].trim();
+  return `${proto}://${host}`.replace(/\/+$/, '');
+}
+
+function isAuthorizedLanIp(rawIp: string): boolean {
+  if (!ENFORCE_LAN_ALLOWLIST) return true;
+  const ip = String(rawIp || '').replace(/^::ffff:/, '').trim();
+  if (!ip) return false;
+  return ALLOWED_LAN_SUBNETS.some(prefix => ip === prefix || ip.startsWith(prefix));
+}
+
+function probeTcpDevice(ip: string, port: number, timeoutMs = 2200): Promise<{ reachable: boolean; latencyMs: number; error?: string }> {
+  return new Promise(resolve => {
+    const start = Date.now();
+    const socket = new net.Socket();
+    let settled = false;
+    const finish = (reachable: boolean, error?: string) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve({ reachable, latencyMs: Date.now() - start, error });
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on('connect', () => finish(true));
+    socket.on('timeout', () => finish(false, 'TCP timeout'));
+    socket.on('error', err => finish(false, err.message));
+    socket.connect(port, ip);
+  });
+}
+
+const require = createRequire(import.meta.url);
+const ZKTeco = require('zkteco-js');
+
+function formatBdTimestamp(dateInput: Date | string): string {
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  // ZKTeco recordTime is already local wall-clock or UTC; format YYYY-MM-DD HH:mm:ss
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
+
+let isTcpPollRunning = false;
+async function pullZktecoDevicesTcp4370(): Promise<Array<{ ip: string; sn: string; reachable: boolean; pulled: number; added: number; error?: string }>> {
+  if (isTcpPollRunning) return [];
+  isTcpPollRunning = true;
+  const summary: Array<{ ip: string; sn: string; reachable: boolean; pulled: number; added: number; error?: string }> = [];
+  try {
+    const dbRes = await pgPool.query(
+      'SELECT id, ip_address, tcp_port, serial_number FROM public.zkteco_devices WHERE is_active = true ORDER BY ip_address'
+    );
+    for (const dev of dbRes.rows) {
+      const ip = String(dev.ip_address);
+      const port = Number(dev.tcp_port || 4370);
+      const sn = String(dev.serial_number || `ZK-${ip.split('.').pop()}-ADMS`);
+      const probe = await probeTcpDevice(ip, port, 1600);
+      if (!probe.reachable) {
+        summary.push({ ip, sn, reachable: false, pulled: 0, added: 0, error: probe.error });
+        continue;
+      }
+
+      const zk = new ZKTeco(ip, port, 5000, 4000);
+      try {
+        await zk.createSocket();
+        const attRes = await zk.getAttendances();
+        const rows = Array.isArray(attRes?.data) ? attRes.data : [];
+        if (rows.length > 0) {
+          const rawLines = rows
+            .map((r: any) => {
+              const pin = String(r.deviceUserId || r.userSn || '').trim();
+              const ts = formatBdTimestamp(r.recordTime);
+              if (!pin || !ts) return null;
+              return `${pin}\t${ts}\t0\t1\t0\t0`;
+            })
+            .filter(Boolean)
+            .join('\n');
+          if (rawLines) {
+            const ingest = ingestZktecoPunches(rawLines, sn, 'ADMS_CLOUD_PUSH', ip);
+            summary.push({ ip, sn, reachable: true, pulled: rows.length, added: ingest.addedCount });
+          } else {
+            summary.push({ ip, sn, reachable: true, pulled: 0, added: 0 });
+          }
+        } else {
+          recordZktecoHeartbeat(sn, ip, 'TCP 4370 Direct Pull');
+          summary.push({ ip, sn, reachable: true, pulled: 0, added: 0 });
+        }
+      } catch (err: any) {
+        summary.push({ ip, sn, reachable: true, pulled: 0, added: 0, error: err?.message || 'ZK read failed' });
+      } finally {
+        try {
+          await zk.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+      }
+    }
+  } catch (err: any) {
+    console.error('TCP 4370 poll error:', err?.message);
+  } finally {
+    isTcpPollRunning = false;
+  }
+  return summary;
+}
+
 const DATABASE_URL =
   process.env.DATABASE_URL ||
   'postgresql://postgres.xalokzyyktudlcruiqmi:Features1514849747@aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres';
@@ -139,13 +266,19 @@ Promise.all([loadVerifiedRegistry(), loadZktecoState()]).then(([citizens, zk]) =
   zktecoState = zk;
 });
 
+function toMinutesFromHHMM(hhmm: string): number {
+  const [h, m] = (hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
 function recordZktecoHeartbeat(sn: string, remoteIp: string, protocol: string) {
   const cleanSn = sanitizeSerialNumber(sn);
+  const cleanIp = String(remoteIp || '').replace(/^::ffff:/, '').slice(0, 64);
   const nowIso = new Date().toISOString();
   const existing = zktecoState.connectedDevices[cleanSn];
   zktecoState.connectedDevices[cleanSn] = {
     sn: cleanSn,
-    remoteIp: String(remoteIp || '').slice(0, 64),
+    remoteIp: cleanIp,
     firstSeenAt: existing?.firstSeenAt || nowIso,
     lastHeartbeatAt: nowIso,
     totalPunchesReceived: existing?.totalPunchesReceived || 0,
@@ -155,6 +288,170 @@ function recordZktecoHeartbeat(sn: string, remoteIp: string, protocol: string) {
     zktecoState.config.serialNumber = cleanSn;
   }
   saveZktecoState(zktecoState);
+
+  // Sync device online status & heartbeat directly to Supabase public.zkteco_devices
+  pgPool
+    .query(
+      `UPDATE public.zkteco_devices
+       SET status = 'online', last_heartbeat_at = now(), updated_at = now()
+       WHERE serial_number = $1 OR ip_address = $2`,
+      [cleanSn, cleanIp]
+    )
+    .catch(() => {});
+}
+
+async function persistPunchToSupabaseAttendance(p: ZktecoLivePunch, cleanSn: string, source: string) {
+  try {
+    const cleanPin = String(p.pin || '').trim();
+    const strippedPin = cleanPin.replace(/^0+/, '') || cleanPin;
+
+    // 1. Match employee in Supabase public.employees
+    const empRes = await pgPool.query(
+      `SELECT emp_id, device_code, name_en, name_bn, dept_id, section_id, data
+       FROM public.employees
+       WHERE emp_id = $1 OR device_code = $1 OR ltrim(device_code, '0') = $2
+       LIMIT 1`,
+      [cleanPin, strippedPin]
+    );
+    const emp = empRes.rows[0];
+    const resolvedEmpId = emp?.emp_id || cleanPin;
+    const resolvedEmpName = emp?.name_en || `ZKTeco User #${cleanPin}`;
+    const resolvedDeptId = emp?.dept_id || 'casting';
+    const resolvedSectionId = emp?.section_id || 'line-1';
+    const shiftId = emp?.data?.schedule?.defaultShiftId || 'general';
+
+    // 2. Fetch shift rules from Supabase public.shifts
+    const shiftRes = await pgPool.query(
+      `SELECT shift_id, start_time, end_time, grace_minutes, work_minutes, break_minutes
+       FROM public.shifts
+       WHERE shift_id = $1 OR shift_id = 'general'
+       ORDER BY CASE WHEN shift_id = $1 THEN 0 ELSE 1 END
+       LIMIT 1`,
+      [shiftId]
+    );
+    const shift = shiftRes.rows[0] || {
+      shift_id: 'general',
+      start_time: '08:00',
+      end_time: '17:00',
+      grace_minutes: 10,
+      work_minutes: 480,
+      break_minutes: 60,
+    };
+
+    // 3. Insert raw biometric log into public.biometric_logs
+    await pgPool.query(
+      `INSERT INTO public.biometric_logs (id, emp_id, device_code, emp_name, dept_id, punch_time, date_key, verify_mode, status_code, device_sn, source)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        p.id,
+        resolvedEmpId,
+        cleanPin,
+        resolvedEmpName,
+        resolvedDeptId,
+        `${p.dateKey} ${p.timeHHMM}:00`,
+        p.dateKey,
+        p.verifyLabelEn || 'Fingerprint',
+        p.statusCode,
+        cleanSn,
+        source,
+      ]
+    );
+
+    // 4. Upsert daily attendance record in public.attendance_logs
+    const existingAtt = await pgPool.query(
+      `SELECT id, in_at, out_at, punch_count
+       FROM public.attendance_logs
+       WHERE emp_id = $1 AND date_key = $2
+       LIMIT 1`,
+      [resolvedEmpId, p.dateKey]
+    );
+
+    const punchMin = toMinutesFromHHMM(p.timeHHMM);
+    const shiftStartMin = toMinutesFromHHMM(shift.start_time);
+    const grace = Number(shift.grace_minutes ?? 10);
+
+    if (existingAtt.rows.length === 0) {
+      const lateMin = punchMin > shiftStartMin + grace ? punchMin - shiftStartMin : 0;
+      const isLate = lateMin > 0;
+      const attId = `att-${resolvedEmpId}-${p.dateKey}`;
+      await pgPool.query(
+        `INSERT INTO public.attendance_logs (
+          id, emp_id, emp_name, dept_id, section_id, date_key, month, year,
+          shift_id, shift_start, shift_end, in_at, out_at, punch_count,
+          worked_minutes, late_minutes, is_late, early_out_minutes, ot_minutes,
+          status, adjusted, manual_entry, locked
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,false,false,false)
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          attId,
+          resolvedEmpId,
+          resolvedEmpName,
+          resolvedDeptId,
+          resolvedSectionId,
+          p.dateKey,
+          p.dateKey.slice(0, 7),
+          Number(p.dateKey.slice(0, 4)) || 2026,
+          shift.shift_id,
+          shift.start_time,
+          shift.end_time,
+          p.statusCode === 1 ? null : p.timeHHMM,
+          p.statusCode === 1 ? p.timeHHMM : null,
+          1,
+          0,
+          p.statusCode === 1 ? 0 : lateMin,
+          p.statusCode === 1 ? false : isLate,
+          0,
+          0,
+          p.statusCode === 1 ? 'present' : isLate ? 'late' : 'present',
+        ]
+      );
+    } else {
+      const row = existingAtt.rows[0];
+      const inAt = row.in_at || (p.statusCode !== 1 ? p.timeHHMM : null);
+      // 2-minute duplicate punch debounce (prevents double-tap finger bounce from overwriting out_at)
+      const isBounceDuplicate =
+        Boolean(row.in_at) &&
+        !row.out_at &&
+        Math.abs(punchMin - toMinutesFromHHMM(row.in_at)) < 2;
+
+      if (isBounceDuplicate) {
+        await pgPool.query(
+          `UPDATE public.attendance_logs SET punch_count = punch_count + 1 WHERE id = $1`,
+          [row.id]
+        );
+      } else {
+        const outAt = p.timeHHMM !== inAt ? p.timeHHMM : row.out_at;
+        let workedMinutes = 0;
+        let otMinutes = 0;
+        if (inAt && outAt) {
+          const diff = toMinutesFromHHMM(outAt) - toMinutesFromHHMM(inAt);
+          workedMinutes = Math.max(0, diff - Number(shift.break_minutes || 0));
+          otMinutes = Math.max(0, workedMinutes - Number(shift.work_minutes || 480));
+        }
+        await pgPool.query(
+          `UPDATE public.attendance_logs
+           SET in_at = COALESCE(in_at, $1),
+               out_at = $2,
+               punch_count = punch_count + 1,
+               worked_minutes = GREATEST(worked_minutes, $3),
+               ot_minutes = GREATEST(ot_minutes, $4)
+           WHERE id = $5`,
+          [inAt, outAt, workedMinutes, otMinutes, row.id]
+        );
+      }
+    }
+
+    // 5. Increment device punch counter in public.zkteco_devices
+    await pgPool.query(
+      `UPDATE public.zkteco_devices
+       SET total_punches = total_punches + 1, status = 'online', last_heartbeat_at = now(), updated_at = now()
+       WHERE serial_number = $1`,
+      [cleanSn]
+    );
+  } catch (err) {
+    console.error('ZKTeco -> Supabase attendance sync error:', err);
+  }
 }
 
 function ingestZktecoPunches(
@@ -171,14 +468,7 @@ function ingestZktecoPunches(
   if (newOnes.length > 0) {
     zktecoState.livePunches = [...newOnes, ...zktecoState.livePunches].slice(0, 500);
     for (const p of newOnes) {
-      pgPool
-        .query(
-          `INSERT INTO public.biometric_logs (id, emp_id, device_code, emp_name, dept_id, punch_time, date_key, verify_mode, status_code, device_sn, source)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-           ON CONFLICT (id) DO NOTHING`,
-          [p.id, p.pin, p.pin, `ZKTeco #${p.pin}`, 'casting', `${p.dateKey} ${p.timeHHMM}:00`, p.dateKey, p.verifyLabelEn || 'Fingerprint', p.statusCode, cleanSn, source]
-        )
-        .catch(() => {});
+      persistPunchToSupabaseAttendance(p, cleanSn, source);
     }
   }
 
@@ -199,17 +489,80 @@ function ingestZktecoPunches(
   };
 }
 
-async function startServer() {
-  const app = express();
-  app.set('trust proxy', 1);
-  // Real ZKTeco ADMS firmware may omit Content-Type or send text/plain, gbk, or form-urlencoded
-  app.use(
+function mountAdmsRoutes(targetApp: Express) {
+  targetApp.use(
     '/iclock',
     express.text({
       type: () => true,
       limit: '2mb',
     })
   );
+
+  // 1. ZKTeco ADMS Handshake & Device Registration (GET /iclock/cdata?SN=xxx&options=all)
+  targetApp.get('/iclock/cdata', (req, res) => {
+    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
+    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
+    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Push');
+    const responseBody = buildAdmsHandshakeResponse(
+      sn,
+      '0', // ATTLOGStamp=0 enables automatic offline recovery replay on reconnect
+      zktecoState.config.timezoneOffsetHours
+    );
+    res.status(200).type('text/plain').send(responseBody);
+  });
+
+  // 2. ZKTeco ADMS Real-Time Attendance Log Push (POST /iclock/cdata?SN=xxx&table=ATTLOG)
+  targetApp.post('/iclock/cdata', (req, res) => {
+    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
+    const table = String(req.query.table || '').toUpperCase();
+    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
+    const rawBody = typeof req.body === 'string' ? req.body : '';
+
+    if (table === 'ATTLOG' && rawBody.trim()) {
+      const result = ingestZktecoPunches(rawBody, sn, 'ADMS_CLOUD_PUSH', remoteIp);
+      res.status(200).type('text/plain').send(`OK: ${result.parsedCount}`);
+      return;
+    }
+
+    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Push');
+    res.status(200).type('text/plain').send('OK');
+  });
+
+  // 3. ZKTeco ADMS Command Polling & Ack Endpoints
+  targetApp.get('/iclock/getrequest', (req, res) => {
+    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
+    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
+    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Push');
+    res.status(200).type('text/plain').send('OK');
+  });
+
+  targetApp.post('/iclock/devicecmd', (req, res) => {
+    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
+    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
+    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Push');
+    res.status(200).type('text/plain').send('OK');
+  });
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', TRUST_PROXY);
+
+  // Security Headers & Optional Factory LAN Subnet Allowlist
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (!isAuthorizedLanIp(remoteIp)) {
+      res.status(403).json({ ok: false, error: 'Access restricted to authorized factory LAN / VPN.' });
+      return;
+    }
+    next();
+  });
+
+  // Mount ADMS Receiver on main app (works over LAN port 3000 & future HTTPS port 443)
+  mountAdmsRoutes(app);
   app.use(express.json({ limit: '15mb' }));
 
   // ============================================================================
@@ -498,7 +851,7 @@ async function startServer() {
         deptNameBn,
         active,
         sendEmail = false,
-        portalUrl = process.env.APP_URL || 'http://localhost:3000',
+        portalUrl = resolveBaseUrl(req),
       } = req.body || {};
 
       if (!uid) {
@@ -559,7 +912,7 @@ async function startServer() {
           empId: String(empId || ''),
           role: safeRole,
           deptNameEn: String(deptNameEn || ''),
-          portalUrl,
+          portalUrl: portalUrl || resolveBaseUrl(req),
         });
         let emailStatus: { sent: boolean; reason?: string } = { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
         try {
@@ -651,7 +1004,7 @@ async function startServer() {
         deptNameBn = 'কাস্টিং ও মোল্ডিং',
         avatarUrl = '',
         sendEmail = true,
-        portalUrl = process.env.APP_URL || 'http://localhost:3000',
+        portalUrl = resolveBaseUrl(req),
       } = req.body || {};
 
       if (!email || !password || String(password).length < 6) {
@@ -729,7 +1082,7 @@ async function startServer() {
         empId: safeEmpId,
         role: safeRole,
         deptNameEn: meta.dept_name_en,
-        portalUrl,
+        portalUrl: portalUrl || resolveBaseUrl(req),
       });
 
       let emailStatus: { sent: boolean; reason?: string } = { sent: false, reason: 'SKIPPED' };
@@ -776,60 +1129,10 @@ async function startServer() {
   });
 
   // ============================================================================
-  // REAL ZKTECO BIOMETRIC ADMS CLOUD PUSH PROTOCOL ENDPOINTS
-  // ============================================================================
-  // 1. ZKTeco ADMS Handshake & Device Registration (GET /iclock/cdata?SN=xxx&options=all)
-  app.get('/iclock/cdata', (req, res) => {
-    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
-    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
-    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Cloud Push');
-    const responseBody = buildAdmsHandshakeResponse(
-      sn,
-      '0',
-      zktecoState.config.timezoneOffsetHours
-    );
-    res.status(200).type('text/plain').send(responseBody);
-  });
-
-  // 2. ZKTeco ADMS Real-Time Attendance Log Push (POST /iclock/cdata?SN=xxx&table=ATTLOG)
-  app.post('/iclock/cdata', (req, res) => {
-    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
-    const table = String(req.query.table || '').toUpperCase();
-    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
-    const rawBody = typeof req.body === 'string' ? req.body : '';
-
-    if (table === 'ATTLOG' && rawBody.trim()) {
-      const result = ingestZktecoPunches(rawBody, sn, 'ADMS_CLOUD_PUSH', remoteIp);
-      res.status(200).type('text/plain').send(`OK: ${result.parsedCount}`);
-      return;
-    }
-
-    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Cloud Push');
-    res.status(200).type('text/plain').send('OK');
-  });
-
-  // 3. ZKTeco ADMS Command Polling & Ack Endpoints
-  app.get('/iclock/getrequest', (req, res) => {
-    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
-    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
-    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Cloud Push');
-    res.status(200).type('text/plain').send('OK');
-  });
-
-  app.post('/iclock/devicecmd', (req, res) => {
-    const sn = sanitizeSerialNumber(req.query.SN || req.query.sn || 'ZK-GATE-01');
-    const remoteIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
-    recordZktecoHeartbeat(sn, remoteIp, 'ADMS Direct Cloud Push');
-    res.status(200).type('text/plain').send('OK');
-  });
-
-  // ============================================================================
   // ZKTECO MANAGEMENT, LOCAL LAN BRIDGE INGESTION & DIAGNOSTIC API ROUTES
   // ============================================================================
   app.get('/api/zkteco/status', (req, res) => {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
-    const detectedBaseUrl = (process.env.APP_URL || `${proto}://${host}`).replace(/\/+$/, '');
+    const detectedBaseUrl = resolveBaseUrl(req);
     const detectedDomain = detectedBaseUrl.replace(/^https?:\/\//i, '').split('/')[0];
 
     const devicesList = Object.values(zktecoState.connectedDevices).sort((a, b) =>
@@ -974,16 +1277,45 @@ async function startServer() {
     });
   });
 
-  // Download pre-configured Local LAN Bridge script customized for this factory's 192.168.3.205 machine
+  // Download pre-configured Local LAN Bridge script customized for this factory's machines
   app.get('/api/zkteco/bridge-script', (req, res) => {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
-    const detectedBaseUrl = (process.env.APP_URL || `${proto}://${host}`).replace(/\/+$/, '');
+    const detectedBaseUrl = resolveBaseUrl(req);
     const scriptContent = generateLocalBridgeScript(detectedBaseUrl, zktecoState.config);
 
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="zkteco-charu-bridge.mjs"');
     res.status(200).send(scriptContent);
+  });
+
+  // Probe all registered ZKTeco devices over TCP port 4370 (across factory subnets)
+  app.post('/api/zkteco/probe-devices', async (_req, res) => {
+    try {
+      const dbRes = await pgPool.query(
+        'SELECT id, device_name, ip_address, tcp_port, serial_number FROM public.zkteco_devices WHERE is_active = true ORDER BY ip_address'
+      );
+      const results = await Promise.all(
+        dbRes.rows.map(async dev => {
+          const probe = await probeTcpDevice(dev.ip_address, Number(dev.tcp_port || 4370));
+          if (probe.reachable) {
+            await pgPool.query(
+              "UPDATE public.zkteco_devices SET status = 'online', last_heartbeat_at = now(), updated_at = now() WHERE id = $1",
+              [dev.id]
+            );
+          }
+          return {
+            id: dev.id,
+            deviceName: dev.device_name,
+            ipAddress: dev.ip_address,
+            tcpPort: Number(dev.tcp_port || 4370),
+            serialNumber: dev.serial_number,
+            ...probe,
+          };
+        })
+      );
+      res.json({ ok: true, results });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'TCP probe failed' });
+    }
   });
 
   // 1. Health & Gateway Connection Status Endpoint
@@ -1305,6 +1637,16 @@ Return JSON matching the schema.
     }
   });
 
+  // Pull live attendance punches directly from all 3 ZKTeco machines via TCP 4370
+  app.post('/api/zkteco/sync-tcp', async (_req, res) => {
+    try {
+      const results = await pullZktecoDevicesTcp4370();
+      res.json({ ok: true, results });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'TCP sync failed' });
+    }
+  });
+
   // Mount Vite middleware in development or static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -1320,9 +1662,32 @@ Return JSON matching the schema.
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Charu HCM Server & National NID/BDRIS Gateway running on http://localhost:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`Charu HCM Server listening on http://${HOST}:${PORT} (APP_URL=${process.env.APP_URL || 'auto-detected'})`);
   });
+
+  // Dedicated ZKTeco ADMS Push Receiver on ADMS_PORT (default 8580)
+  if (ADMS_PORT && ADMS_PORT !== PORT) {
+    const admsApp = express();
+    admsApp.set('trust proxy', TRUST_PROXY);
+    mountAdmsRoutes(admsApp);
+    admsApp.get('/health', (_req, res) => {
+      res.json({ ok: true, service: 'Charu ZKTeco ADMS Receiver', port: ADMS_PORT });
+    });
+    admsApp.listen(ADMS_PORT, ADMS_HOST, () => {
+      console.log(`ZKTeco ADMS Receiver listening on http://${ADMS_HOST}:${ADMS_PORT}/iclock/cdata`);
+    });
+  }
+  // Background TCP 4370 Poller (every 15s) for factory LAN ZKTeco machines (.203, .205, .207)
+  if (process.env.ZKTECO_TCP_POLL_ENABLED !== 'false') {
+    const pollMs = Math.max(5000, Number(process.env.ZKTECO_TCP_POLL_INTERVAL_MS || 15000));
+    setTimeout(() => {
+      pullZktecoDevicesTcp4370().catch(() => {});
+    }, 3000);
+    setInterval(() => {
+      pullZktecoDevicesTcp4370().catch(() => {});
+    }, pollMs);
+  }
 }
 
 startServer();

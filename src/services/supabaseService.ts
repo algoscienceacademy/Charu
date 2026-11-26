@@ -296,22 +296,64 @@ export async function fetchEmployees(): Promise<Employee[]> {
     .select('*')
     .order('emp_id', { ascending: true });
   if (error || !data) return [];
-  return data.map((row: any) => ({
-    ...(row.data || {}),
-    empId: row.emp_id,
-    deviceCode: row.device_code,
-    nameEn: row.name_en,
-    nameBn: row.name_bn,
-    photoUrl: row.photo_url,
-    gender: row.gender,
-    dob: row.dob,
-    phone: row.phone,
-    workEmail: row.work_email,
-    homeDistrictId: row.home_district_id,
-    status: row.status,
-    accessTag: row.access_tag,
-    isActive: row.is_active,
-  })) as Employee[];
+  return data.map((row: any) => {
+    const rawData = row.data || {};
+    const districtId = row.home_district_id || rawData.homeDistrictId || 'habiganj';
+    const deptId = row.dept_id || rawData.employment?.deptId || 'casting';
+    const sectionId = row.section_id || rawData.employment?.sectionId || 'casting';
+    const designationId = row.designation_id || rawData.employment?.designationId || 'desig-6';
+
+    const safeAddress = rawData.address || {
+      permanent: {
+        divisionId: 'sylhet',
+        districtId,
+        upazila: 'Madhabpur',
+        details: 'Madhabpur, Habiganj',
+      },
+      present: {
+        divisionId: 'sylhet',
+        districtId,
+        upazila: 'Madhabpur',
+        details: 'Madhabpur, Habiganj',
+      },
+    };
+
+    const safeEmployment = {
+      joinDate: row.created_at ? row.created_at.slice(0, 10) : '2024-01-01',
+      confirmationDate: null,
+      type: 'permanent',
+      deptId,
+      deptName: rawData.employment?.deptName || 'Casting & Moulding',
+      sectionId,
+      sectionName: rawData.employment?.sectionName || 'Casting Line',
+      designationId,
+      designationName: rawData.employment?.designationName || 'Worker',
+      gradeId: 'G-6',
+      locationId: 'factory-habiganj',
+      managerEmpId: '1012',
+      hodEmpId: '1003',
+      ...(rawData.employment || {}),
+    };
+
+    return {
+      ...rawData,
+      empId: row.emp_id,
+      deviceCode: row.device_code || row.emp_id,
+      nameEn: row.name_en,
+      nameBn: row.name_bn || row.name_en,
+      photoUrl: row.photo_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+      gender: row.gender || 'male',
+      dob: row.dob || '1995-01-01',
+      phone: row.phone || '',
+      workEmail: row.work_email || `emp${row.emp_id}@charuceramic.com`,
+      homeDistrictId: districtId,
+      status: row.status || 'active',
+      accessTag: row.access_tag || 'employee',
+      isActive: row.is_active !== false,
+      address: safeAddress,
+      employment: safeEmployment,
+    } as Employee;
+  });
 }
 
 export async function upsertEmployee(emp: Employee) {
@@ -816,5 +858,85 @@ export async function insertBiometricLog(log: {
 
 export async function deleteEmployeeById(empId: string) {
   const { error } = await supabase.from('employees').delete().eq('emp_id', empId);
+  if (error) throw error;
+}
+
+// ============================================================================
+// ZKTECO MULTI-TERMINAL DEVICES (SUPABASE BACKEND)
+// ============================================================================
+export interface ZktecoDeviceRow {
+  id: string;
+  deviceName: string;
+  deviceId: number;
+  serialNumber: string;
+  ipAddress: string;
+  subnetMask: string;
+  gateway: string;
+  dns: string;
+  tcpPort: number;
+  httpsEnabled: boolean;
+  serverMode: string;
+  cloudServerAddress: string;
+  cloudServerPort: number;
+  protocol: string;
+  status: string;
+  lastHeartbeatAt: string | null;
+  totalPunches: number;
+  isActive: boolean;
+}
+
+export async function fetchZktecoDevices(): Promise<ZktecoDeviceRow[]> {
+  const { data, error } = await supabase
+    .from('zkteco_devices')
+    .select('*')
+    .order('ip_address', { ascending: true });
+  if (error || !data) return [];
+  return data.map((d: any) => ({
+    id: d.id,
+    deviceName: d.device_name,
+    deviceId: d.device_id,
+    serialNumber: d.serial_number,
+    ipAddress: d.ip_address,
+    subnetMask: d.subnet_mask,
+    gateway: d.gateway,
+    dns: d.dns,
+    tcpPort: d.tcp_port,
+    httpsEnabled: d.https_enabled,
+    serverMode: d.server_mode,
+    cloudServerAddress: d.cloud_server_address,
+    cloudServerPort: d.cloud_server_port,
+    protocol: d.protocol,
+    status: d.status,
+    lastHeartbeatAt: d.last_heartbeat_at,
+    totalPunches: d.total_punches || 0,
+    isActive: d.is_active !== false,
+  }));
+}
+
+export async function upsertZktecoDevice(dev: ZktecoDeviceRow) {
+  const { error } = await supabase.from('zkteco_devices').upsert({
+    id: dev.id,
+    device_name: dev.deviceName,
+    device_id: dev.deviceId,
+    serial_number: dev.serialNumber,
+    ip_address: dev.ipAddress,
+    subnet_mask: dev.subnetMask,
+    gateway: dev.gateway,
+    dns: dev.dns,
+    tcp_port: dev.tcpPort,
+    https_enabled: dev.httpsEnabled,
+    server_mode: dev.serverMode,
+    cloud_server_address: dev.cloudServerAddress,
+    cloud_server_port: dev.cloudServerPort,
+    protocol: dev.protocol,
+    status: dev.status,
+    is_active: dev.isActive,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+}
+
+export async function deleteZktecoDevice(id: string) {
+  const { error } = await supabase.from('zkteco_devices').delete().eq('id', id);
   if (error) throw error;
 }

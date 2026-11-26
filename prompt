@@ -27,4 +27,7 @@
 
        for smtp:  vmteqykearbrhupn
 
+
+    With Suba Base already in your mindset, inspect my Charu HCM project and set up a secure, centralized network configuration for factory LAN access from many computers, with a future HTTPS domain. Remove hardcoded localhost, make server host, port and base URL configurable, and ensure role-based access for Admin, HOD, employee and attendance operators. Support multiple authorized computers over LAN, document routing between subnets, implement or repair the ZKTeco ADMS receiver on port 8580 or supported polling on 4370, map employee PINs to device IDs, handle duplicate punches and offline recovery, keep secrets server-side, don't expose ports publicly, use VPN or HTTPS for remote access, and give step by step setup instructions, files changed, environment variables, firewall rules, device settings, and tests to confirm live punches from all three machines reach the dashboard.
+
     

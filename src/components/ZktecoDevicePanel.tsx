@@ -25,8 +25,17 @@ import {
   Radio,
   Fingerprint,
   Activity,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { Locale } from '../types';
+import { supabase } from '../lib/supabase';
+import {
+  fetchZktecoDevices,
+  upsertZktecoDevice,
+  deleteZktecoDevice,
+  ZktecoDeviceRow,
+} from '../services/supabaseService';
 import {
   DEFAULT_USER_ZKTECO_CONFIG,
   ZktecoDeviceConfig,
@@ -75,6 +84,15 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [bannerMsg, setBannerMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+  const [supabaseDevices, setSupabaseDevices] = useState<ZktecoDeviceRow[]>([]);
+  const [newTermIp, setNewTermIp] = useState('');
+  const [newTermName, setNewTermName] = useState('');
+  const [showAddTerminal, setShowAddTerminal] = useState(false);
+
+  const loadSupabaseDevices = useCallback(async () => {
+    const list = await fetchZktecoDevices();
+    setSupabaseDevices(list);
+  }, []);
 
   const fetchStatus = useCallback(async (syncForm = false) => {
     try {
@@ -97,11 +115,26 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
 
   useEffect(() => {
     fetchStatus(true);
+    loadSupabaseDevices();
     const interval = setInterval(() => {
       fetchStatus(false);
     }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchStatus]);
+
+    const channel = supabase
+      .channel('zkteco-panel-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'zkteco_devices' }, () => {
+        loadSupabaseDevices();
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'biometric_logs' }, () => {
+        fetchStatus(false);
+      })
+      .subscribe();
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [fetchStatus, loadSupabaseDevices]);
 
   const handleCopy = (key: string, value: string) => {
     navigator.clipboard?.writeText(value);
@@ -262,6 +295,208 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               {locale === 'bn' ? diagnosis.recommendedActionBn : diagnosis.recommendedActionEn}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* SUPABASE MULTI-TERMINAL ZKTECO REGISTRY (192.168.3.203 / .205 / .207) */}
+      <div className="bg-white rounded-3xl border border-[#EDE4DC] p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm sm:text-base font-black text-[#2A1A1B] flex items-center gap-2">
+              <Server className="w-4 h-4 text-[#EC1C24]" />
+              <span>
+                {locale === 'bn'
+                  ? `সুপাবেজ জেডকেটেকো টার্মিনাল রেজিস্ট্রি (${supabaseDevices.length}টি মেশিন)`
+                  : `Supabase ZKTeco Terminal Registry (${supabaseDevices.length} Devices)`}
+              </span>
+            </h3>
+            <p className="text-xs text-[#6B5B5D]">
+              {locale === 'bn'
+                ? 'সকল ফ্যাক্টরি গেট টার্মিনাল থেকে আসা পাঞ্চ স্বয়ংক্রিয়ভাবে Supabase biometric_logs ও attendance_logs এ সেভ হয়'
+                : 'Live punches from all factory terminals automatically sync to Supabase biometric_logs & attendance_logs'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                setBannerMsg(null);
+                try {
+                  const res = await fetch('/api/zkteco/probe-devices', { method: 'POST' });
+                  const data = await res.json();
+                  if (data.ok && Array.isArray(data.results)) {
+                    const summary = data.results
+                      .map((r: any) => `${r.ipAddress}:${r.tcpPort} → ${r.reachable ? `ONLINE (${r.latencyMs}ms)` : r.error || 'Unreachable'}`)
+                      .join(' | ');
+                    setBannerMsg({
+                      type: data.results.some((r: any) => r.reachable) ? 'success' : 'error',
+                      text: summary,
+                    });
+                    loadSupabaseDevices();
+                  }
+                } catch {
+                  setBannerMsg({ type: 'error', text: 'Failed to probe LAN devices.' });
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'TCP 4370 পিং চেক' : 'Probe TCP 4370'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setBannerMsg(null);
+                try {
+                  const res = await fetch('/api/zkteco/sync-tcp', { method: 'POST' });
+                  const data = await res.json();
+                  if (data.ok && Array.isArray(data.results)) {
+                    const summary = data.results
+                      .map((r: any) =>
+                        r.reachable
+                          ? `${r.ip}: ${r.pulled} read, ${r.added} new`
+                          : `${r.ip}: unreachable`
+                      )
+                      .join(' | ');
+                    setBannerMsg({
+                      type: data.results.some((r: any) => r.reachable) ? 'success' : 'error',
+                      text: summary || 'Sync complete',
+                    });
+                    fetchStatus(false);
+                    loadSupabaseDevices();
+                  }
+                } catch {
+                  setBannerMsg({ type: 'error', text: 'TCP 4370 sync failed.' });
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'পাঞ্চ সিঙ্ক (4370)' : 'Sync Punches (4370)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddTerminal(!showAddTerminal)}
+              className="px-3 py-1.5 rounded-xl bg-[#0D0D0D] text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'নতুন টার্মিনাল যোগ' : 'Add Terminal'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showAddTerminal && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl bg-[#FAF7F4] border border-[#EDE4DC]">
+            <input
+              type="text"
+              value={newTermName}
+              onChange={e => setNewTermName(e.target.value)}
+              placeholder={locale === 'bn' ? 'টার্মিনাল নাম (যেমন: Gate #4)' : 'Terminal Name (e.g. Gate #4)'}
+              className="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white"
+            />
+            <input
+              type="text"
+              value={newTermIp}
+              onChange={e => setNewTermIp(e.target.value)}
+              placeholder="192.168.3.209"
+              className="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!newTermIp.trim()) return;
+                const cleanIp = newTermIp.trim();
+                await upsertZktecoDevice({
+                  id: `zk-${cleanIp.replace(/\./g, '-')}`,
+                  deviceName: newTermName.trim() || `Factory Terminal (${cleanIp})`,
+                  deviceId: supabaseDevices.length + 1,
+                  serialNumber: `ZK-${cleanIp.split('.').pop()}-ADMS`,
+                  ipAddress: cleanIp,
+                  subnetMask: '255.255.255.0',
+                  gateway: '192.168.3.1',
+                  dns: '8.8.8.8',
+                  tcpPort: 4370,
+                  httpsEnabled: false,
+                  serverMode: 'ADMS',
+                  cloudServerAddress: '192.168.1.201',
+                  cloudServerPort: 8580,
+                  protocol: 'T&A PUSH',
+                  status: 'standby',
+                  lastHeartbeatAt: null,
+                  totalPunches: 0,
+                  isActive: true,
+                });
+                setNewTermIp('');
+                setNewTermName('');
+                setShowAddTerminal(false);
+                loadSupabaseDevices();
+              }}
+              className="px-3 py-2 rounded-xl bg-[#EC1C24] text-white text-xs font-bold"
+            >
+              {locale === 'bn' ? 'সুপাবেজে সেভ করুন' : 'Save to Supabase'}
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {supabaseDevices.map(dev => (
+            <div
+              key={dev.id}
+              onClick={() =>
+                setFormConfig(prev => ({
+                  ...prev,
+                  deviceName: dev.deviceName,
+                  deviceId: dev.deviceId,
+                  serialNumber: dev.serialNumber,
+                  ipAddress: dev.ipAddress,
+                  tcpPort: dev.tcpPort,
+                  currentCloudServerAddress: dev.cloudServerAddress,
+                  currentCloudServerPort: dev.cloudServerPort,
+                }))
+              }
+              className={`p-3.5 rounded-2xl border cursor-pointer transition ${
+                formConfig.ipAddress === dev.ipAddress
+                  ? 'border-[#EC1C24] bg-[#FDF2F2]'
+                  : 'border-[#EDE4DC] bg-[#FAF7F4] hover:border-gray-400'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-[#2A1A1B] truncate">{dev.deviceName}</div>
+                  <div className="text-[11px] font-bold text-[#6B5B5D] mt-0.5">
+                    IP: {dev.ipAddress} · Port: {dev.tcpPort} · ID: {dev.deviceId}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      dev.status === 'online'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {dev.status === 'online' ? 'ONLINE' : 'STANDBY'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async e => {
+                      e.stopPropagation();
+                      await deleteZktecoDevice(dev.id);
+                      loadSupabaseDevices();
+                    }}
+                    className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                    title="Remove"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2.5 pt-2 border-t border-black/5 flex items-center justify-between text-[10px] text-gray-500 font-semibold">
+                <span>ADMS → {dev.cloudServerAddress}:{dev.cloudServerPort}</span>
+                <span className="font-black text-[#2A1A1B]">{dev.totalPunches} Punches</span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

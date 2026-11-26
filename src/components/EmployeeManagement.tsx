@@ -2,67 +2,48 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Charu Ceramic Industries Ltd — Admin-Only Employee Onboarding & Database Import Hub
+ * Charu Ceramic Industries Ltd — Admin-Only Employee Onboarding & Master Directory
  * Features:
- * 1. Simplified Manual Personal, Address (Hover/Type Autocomplete), Education, NID, Mobile, Salary & Internal Company Reference Auto-Fill (ID -> Name & Section)
- * 2. Employment Setup: Employee Type (Officer, Department Head, Worker, Casual — synced from Settings), Department, Designation (Hover/Type Autocomplete), Joining Date, Reporting Boss & Leave Approval Hierarchy
- * 3. Auto-Generated Login Credentials (Username = CHARU, Password = Employee ID) & Pro-Rata Leave Calculator (CL: 10, SL: 14, FL: 13, EL: 16)
- * 4. 1-Click Legacy Floor Personnel Import & Master Employee Directory
+ * 1. Official Paper CV Layout Reproduction (1 to 20 numbered fields)
+ * 2. 18 Factory Sections with Letter/Hover Autocomplete
+ * 3. 4-Leave Entitlement Form (CL, EL, SL, FL Quota Input)
+ * 4. Master Directory with Search, 18-Section Filter, 64-District Filter, Employee Editing & Deletion
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   UserPlus,
-  Search,
-  MapPin,
-  Briefcase,
-  Building2,
-  ShieldCheck,
-  KeyRound,
-  Calendar,
-  Calculator,
-  CheckCircle2,
-  Sparkles,
   Users,
-  Database,
-  UploadCloud,
-  Copy,
-  Check,
-  GraduationCap,
-  Phone,
-  Banknote,
-  UserCheck,
-  GitBranch,
-  Settings,
-  ChevronDown,
-  FileBadge,
+  Search,
+  Building2,
+  MapPin,
   Trash2,
+  Pencil,
+  X,
+  Check,
+  CheckCircle2,
+  Camera,
+  Calendar,
+  Phone,
+  User,
+  ChevronDown,
+  RotateCcw,
+  Save,
+  Sparkles,
+  AlertCircle,
 } from 'lucide-react';
-import { Employee, LeaveBalance, Locale } from '../types';
-import { BANGLADESH_DISTRICTS, BANGLADESH_DIVISIONS } from '../data/districts';
-import {
-  AccessTagType,
-  CustomDepartmentItem,
-  CustomEmployeeTypeItem,
-  CustomDesignationItem,
-  EXISTING_UNREGISTERED_WORKERS,
-  UnregisteredExistingWorker,
-  INITIAL_PRESENT_ADDRESS_SUGGESTIONS,
-  INITIAL_EDUCATION_SUGGESTIONS,
-  calculateProRataLeaves,
-  generateEmployeeLoginCredentials,
-  lookupCompanyReferenceById,
-  lookupReportingBossAndApprovers,
-  loadMasterOrgConfig,
-  toBanglaNumber,
-} from '../utils/onboardingRules';
+import { Employee, EmployeeStatus, LeaveBalance, Locale } from '../types';
+import { BANGLADESH_DISTRICTS } from '../data/districts';
+import { toBanglaDigits } from '../data/translations';
+import { CharuCvOnboardingForm } from './CharuCvOnboardingForm';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { uploadFileToStorage } from '../lib/supabase';
-import { createAuthUserViaServer } from '../services/supabaseService';
 
 interface EmployeeManagementProps {
   employees: Employee[];
   locale: Locale;
   onAddEmployee: (emp: Employee) => void;
+  onUpdateEmployee?: (emp: Employee) => void;
   onDeleteEmployee?: (empId: string) => void;
   onAddLeaveBalance?: (balance: LeaveBalance) => void;
   onNavigateSettings?: () => void;
@@ -72,1651 +53,403 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   employees,
   locale,
   onAddEmployee,
+  onUpdateEmployee,
   onDeleteEmployee,
   onAddLeaveBalance,
-  onNavigateSettings,
 }) => {
-  // Primary Admin Tabs: 'onboarding' (Manual Onboarding + Legacy Import) vs 'directory' (Full Database List)
+  // Primary Tabs: 'onboarding' (Official CV Format) vs 'directory' (Full Database List)
   const [activeTab, setActiveTab] = useState<'onboarding' | 'directory'>('onboarding');
 
-  // Master Departments, Employee Types & Designations loaded from Settings / Power Control
-  const [departments, setDepartments] = useState<CustomDepartmentItem[]>(
-    () => loadMasterOrgConfig().departments
-  );
-  const [employeeTypes, setEmployeeTypes] = useState<CustomEmployeeTypeItem[]>(
-    () => loadMasterOrgConfig().employeeTypes
-  );
-  const [designationBank, setDesignationBank] = useState<CustomDesignationItem[]>(
-    () => loadMasterOrgConfig().designations
-  );
-
-  useEffect(() => {
-    const refreshMaster = () => {
-      const cfg = loadMasterOrgConfig();
-      setDepartments(cfg.departments);
-      setEmployeeTypes(cfg.employeeTypes);
-      setDesignationBank(cfg.designations);
-    };
-    refreshMaster();
-    window.addEventListener('charu_master_config_updated', refreshMaster);
-    return () => window.removeEventListener('charu_master_config_updated', refreshMaster);
-  }, []);
-
-  // ============================================================================
-  // SECTION 1: MANUAL PERSONAL, ADDRESS (HOVER AUTOCOMPLETE), EDUCATION, SALARY & REFERENCE
-  // ============================================================================
-  const [nameBn, setNameBn] = useState<string>('মোঃ সাইফুল ইসলাম চৌধুরী');
-  const [nameEn, setNameEn] = useState<string>('Md. Saiful Islam Chowdhury');
-  const [fatherNameBn, setFatherNameBn] = useState<string>('মোঃ আব্দুল মতিন চৌধুরী');
-  const [motherNameBn, setMotherNameBn] = useState<string>('মিসেস রোকেয়া বেগম');
-
-  // Present Address with Hover / Type-ahead Autocomplete
-  const [presentAddress, setPresentAddress] = useState<string>(
-    'চারু সিরামিক ফ্যাক্টরি কোয়ার্টার, মাধবপুর, হবিগঞ্জ'
-  );
-  const [showPresentHover, setShowPresentHover] = useState<boolean>(false);
-
-  // Permanent Address (Division + 64 District + Upazila/Village with Hover Autocomplete)
-  const [divisionId, setDivisionId] = useState<string>('sylhet');
-  const [districtId, setDistrictId] = useState<string>('habiganj');
-  const [permanentUpazilaDetails, setPermanentUpazilaDetails] = useState<string>(
-    'মাধবপুর, ডাকঘর: সায়হাম নগর, গ্রাম: নোয়াপাড়া'
-  );
-  const [showPermHover, setShowPermHover] = useState<boolean>(false);
-
-  // Education (Hover Autocomplete), NID, Mobile, DOB, Gender, Blood Group, Salary
-  const [educationBn, setEducationBn] = useState<string>(
-    'ডিপ্লোমা ইন সিরামিক টেকনোলজি (Diploma in Ceramic Technology)'
-  );
-  const [showEduHover, setShowEduHover] = useState<boolean>(false);
-  const [nidNumber, setNidNumber] = useState<string>('1996361784512');
-  const [phone, setPhone] = useState<string>('+8801712-884920');
-  const [grossSalary, setGrossSalary] = useState<number>(22500);
-  const [dob, setDob] = useState<string>('1996-04-15');
-  const [gender, setGender] = useState<'male' | 'female'>('male');
-  const [bloodGroup, setBloodGroup] = useState<string>('B+');
-  const [photoUrl, setPhotoUrl] = useState<string>(
-    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop&q=80'
-  );
-
-  // Internal Company Reference ("রেফারেন্স — আমাদের কোম্পানির কোন লোকটা তাকে রেফার করছে")
-  const [referrerEmpId, setReferrerEmpId] = useState<string>('1003');
-  const [referrerNameBn, setReferrerNameBn] = useState<string>('ইঞ্জি. মফিজুর রহমান');
-  const [referrerSectionBn, setReferrerSectionBn] = useState<string>(
-    'কাস্টিং ও মোল্ডিং বিভাগ — Line 1 (High Pressure)'
-  );
-  const [referrerAutoMatched, setReferrerAutoMatched] = useState<boolean>(true);
-  const [showReferrerHover, setShowReferrerHover] = useState<boolean>(false);
-
-  // ============================================================================
-  // SECTION 2: EMPLOYMENT TYPE, DEPARTMENT, DESIGNATION (HOVER), JOIN DATE & BOSS/LEAVE CHAIN
-  // ============================================================================
-  const [empId, setEmpId] = useState<string>(() => String(1030 + employees.length));
-  const [deviceCode, setDeviceCode] = useState<string>(() =>
-    String(1030 + employees.length).padStart(8, '0')
-  );
-  const [selectedEmpTypeId, setSelectedEmpTypeId] = useState<string>('type-officer');
-  const [accessTag, setAccessTag] = useState<AccessTagType>('officer');
-  const [selectedDeptId, setSelectedDeptId] = useState<string>('casting');
-  const [selectedSubSection, setSelectedSubSection] = useState<string>('Line 1 (High Pressure)');
-
-  // Designation with Hover / Type-ahead Autocomplete ("ইঞ্জিনিয়ার, অ্যাসিস্ট্যান্ট ইঞ্জিনিয়ার")
-  const [designationName, setDesignationName] = useState<string>(
-    'অ্যাসিস্ট্যান্ট ইঞ্জিনিয়ার (Assistant Engineer)'
-  );
-  const [showDesigHover, setShowDesigHover] = useState<boolean>(false);
-
-  const [joinDate, setJoinDate] = useState<string>('2026-04-01');
-  const [shiftId, setShiftId] = useState<string>('general');
-
-  // Reporting Boss & Leave Approval Hierarchy ("রিপোর্টিং বস কে, কার কাছে ছুটি চাইবে, কে ছুটি অনুমোদন দেবে")
-  const [reportingBossEmpId, setReportingBossEmpId] = useState<string>('1012');
-  const [reportingBossName, setReportingBossName] = useState<string>(
-    'কামাল হোসেন (#১০১২ — সেকশন সুপারভাইজার)'
-  );
-  const [leaveApplyToName, setLeaveApplyToName] = useState<string>(
-    'কামাল হোসেন (#১০১২ — প্রাথমিক সুপারিশকারী)'
-  );
-  const [leaveApproverName, setLeaveApproverName] = useState<string>(
-    'ইঞ্জি. মফিজুর রহমান (#১০০৩ — ডিপার্টমেন্ট হেড / HOD)'
-  );
-
-  // ============================================================================
-  // SECTION 3: CREDENTIALS, PRO-RATA LEAVE & FEEDBACK STATE
-  // ============================================================================
-  const [copiedCreds, setCopiedCreds] = useState<boolean>(false);
-  const [successBanner, setSuccessBanner] = useState<{
-    nameBn: string;
-    empId: string;
-    username: string;
-    password: string;
-    deptBn: string;
-    empTypeBn: string;
-    totalLeaveDays: number;
-    referrerInfo: string;
-    bossInfo: string;
-  } | null>(null);
-
-  // Directory filters
+  // Master Directory Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [districtFilter, setDistrictFilter] = useState<string>('all');
 
-  // Auto-fill Referrer Name & Section when Referrer Employee ID is typed!
-  const handleReferrerIdChange = (val: string) => {
-    setReferrerEmpId(val);
-    const matched = lookupCompanyReferenceById(val, employees);
-    if (matched) {
-      setReferrerNameBn(matched.nameBn);
-      setReferrerSectionBn(`${matched.deptNameBn} — ${matched.designationName}`);
-      setReferrerAutoMatched(true);
-    } else {
-      setReferrerAutoMatched(false);
-    }
+  // Edit Notification Toast
+  const [editToast, setEditToast] = useState<string | null>(null);
+
+  // --------------------------------------------------------------------------
+  // EDIT EMPLOYEE STATE & HANDLERS
+  // --------------------------------------------------------------------------
+  const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
+
+  const [editNameBn, setEditNameBn] = useState('');
+  const [editNameEn, setEditNameEn] = useState('');
+  const [editFatherName, setEditFatherName] = useState('');
+  const [editMotherName, setEditMotherName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editDob, setEditDob] = useState('1995-01-01');
+  const [editBloodGroup, setEditBloodGroup] = useState('B+');
+  const [editMaritalStatus, setEditMaritalStatus] = useState('বিবাহিত');
+  const [editNid, setEditNid] = useState('');
+  const [editEducation, setEditEducation] = useState('');
+  const [editExperience, setEditExperience] = useState('');
+  const [editIdMark, setEditIdMark] = useState('');
+  const [editHeight, setEditHeight] = useState('');
+  const [editDistrictId, setEditDistrictId] = useState('habiganj');
+  const [editPermDetails, setEditPermDetails] = useState('');
+  const [editPresentDetails, setEditPresentDetails] = useState('');
+
+  const [editDesignation, setEditDesignation] = useState('');
+  const [editSection, setEditSection] = useState('Casting');
+  const [editSectionSearch, setEditSectionSearch] = useState('Casting');
+  const [isEditSectionOpen, setIsEditSectionOpen] = useState(false);
+  const [editSalary, setEditSalary] = useState('22000');
+  const [editDeviceCode, setEditDeviceCode] = useState('');
+  const [editStatus, setEditStatus] = useState<EmployeeStatus>('active');
+
+  const [editLeaveCL, setEditLeaveCL] = useState(10);
+  const [editLeaveEL, setEditLeaveEL] = useState(16);
+  const [editLeaveSL, setEditLeaveSL] = useState(14);
+  const [editLeaveFL, setEditLeaveFL] = useState(13);
+
+  const [editPhotoUrl, setEditPhotoUrl] = useState('');
+  const [isUploadingEditPhoto, setIsUploadingEditPhoto] = useState(false);
+  const editPhotoInputRef = useRef<HTMLInputElement>(null);
+
+  // Start editing selected employee
+  const handleStartEdit = (emp: Employee) => {
+    setEditingEmp(emp);
+    setEditNameBn(emp.nameBn || '');
+    setEditNameEn(emp.nameEn || '');
+    setEditFatherName(emp.fatherNameBn || emp.privateInfo?.family?.[0]?.name || '');
+    setEditMotherName(emp.motherNameBn || emp.privateInfo?.family?.[1]?.name || '');
+    setEditPhone(emp.phone || '');
+    setEditDob(emp.dob || '1995-01-01');
+    setEditBloodGroup(emp.privateInfo?.bloodGroup || 'B+');
+    setEditMaritalStatus((emp as any).maritalStatus || 'বিবাহিত');
+    setEditNid(emp.privateInfo?.nid || '');
+    setEditEducation((emp as any).educationBn || (emp as any).education || '৮ম শ্রেণি পাস');
+    setEditExperience((emp as any).experience || 'নতুন');
+    setEditIdMark((emp as any).idMark || '');
+    setEditHeight((emp as any).height || '৫ ফুট ৫ ইঞ্চি');
+    setEditDistrictId(emp.homeDistrictId || 'habiganj');
+    setEditPermDetails(emp.address?.permanent?.details || '');
+    setEditPresentDetails(emp.address?.present?.details || '');
+    setEditDesignation(emp.employment?.designationName || 'কাস্টিং কারিগর');
+    const sec = emp.employment?.sectionName || emp.employment?.deptName || 'Casting';
+    setEditSection(sec);
+    setEditSectionSearch(sec);
+    setEditSalary(String(emp.privateInfo?.salary?.gross || 22000));
+    setEditDeviceCode(emp.deviceCode || emp.empId);
+    setEditStatus((emp.status as any) || 'active');
+    setEditLeaveCL(emp.proRataLeaves?.CL ?? 10);
+    setEditLeaveEL(emp.proRataLeaves?.EL ?? 16);
+    setEditLeaveSL(emp.proRataLeaves?.SL ?? 14);
+    setEditLeaveFL(emp.proRataLeaves?.FL ?? 13);
+    setEditPhotoUrl(emp.photoUrl || '');
   };
 
-  const handleSelectReferrerEmployee = (emp: Employee) => {
-    setReferrerEmpId(emp.empId);
-    const matched = lookupCompanyReferenceById(emp.empId, employees);
-    if (matched) {
-      setReferrerNameBn(matched.nameBn);
-      setReferrerSectionBn(`${matched.deptNameBn} — ${matched.designationName}`);
-      setReferrerAutoMatched(true);
-    }
-    setShowReferrerHover(false);
-  };
-
-  // Auto-update Reporting Boss & Leave Approver when Department changes
-  const handleDepartmentChange = (newDeptId: string) => {
-    setSelectedDeptId(newDeptId);
-    const foundDept = departments.find(d => d.id === newDeptId);
-    if (foundDept && foundDept.subSections.length > 0) {
-      setSelectedSubSection(foundDept.subSections[0]);
-    }
-    const chain = lookupReportingBossAndApprovers(newDeptId, employees);
-    setReportingBossEmpId(chain.reportingBossEmpId);
-    setReportingBossName(chain.reportingBossNameBn);
-    setLeaveApplyToName(chain.leaveApplyToNameBn);
-    setLeaveApproverName(chain.leaveApproverNameBn);
-  };
-
-  const handleReportingBossSelect = (bossEmpId: string) => {
-    setReportingBossEmpId(bossEmpId);
-    const chain = lookupReportingBossAndApprovers(selectedDeptId, employees, bossEmpId);
-    setReportingBossName(chain.reportingBossNameBn);
-    setLeaveApplyToName(chain.leaveApplyToNameBn);
-    setLeaveApproverName(chain.leaveApproverNameBn);
-  };
-
-  // Filtered Present Address suggestions
-  const filteredPresentSuggestions = useMemo(() => {
-    const q = presentAddress.trim().toLowerCase();
-    if (!q) return INITIAL_PRESENT_ADDRESS_SUGGESTIONS;
-    const matches = INITIAL_PRESENT_ADDRESS_SUGGESTIONS.filter(item =>
-      item.toLowerCase().includes(q)
+  // Section Autocomplete filter for Edit Modal
+  const editFilteredSections = useMemo(() => {
+    const q = editSectionSearch.trim().toLowerCase();
+    if (!q) return CHARU_FACTORY_SECTIONS;
+    return CHARU_FACTORY_SECTIONS.filter(
+      s => s.nameEn.toLowerCase().includes(q) || s.nameBn.includes(q) || s.id.includes(q)
     );
-    return matches.length > 0 ? matches : INITIAL_PRESENT_ADDRESS_SUGGESTIONS;
-  }, [presentAddress]);
+  }, [editSectionSearch]);
 
-  // Filtered Education suggestions
-  const filteredEduSuggestions = useMemo(() => {
-    const q = educationBn.trim().toLowerCase();
-    if (!q) return INITIAL_EDUCATION_SUGGESTIONS;
-    const matches = INITIAL_EDUCATION_SUGGESTIONS.filter(item =>
-      item.toLowerCase().includes(q)
-    );
-    return matches.length > 0 ? matches : INITIAL_EDUCATION_SUGGESTIONS;
-  }, [educationBn]);
+  // Handle Photo selection for Edit
+  const handleEditPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingEmp) return;
 
-  // Filtered Designation suggestions ("ইঞ্জিনিয়ার, অ্যাসিস্ট্যান্ট ইঞ্জিনিয়ার")
-  const filteredDesignationSuggestions = useMemo(() => {
-    const q = designationName.trim().toLowerCase();
-    if (!q) return designationBank;
-    const matches = designationBank.filter(
-      d =>
-        d.titleBn.toLowerCase().includes(q) ||
-        d.titleEn.toLowerCase().includes(q)
-    );
-    return matches.length > 0 ? matches : designationBank;
-  }, [designationName, designationBank]);
+    const reader = new FileReader();
+    reader.onload = evt => {
+      if (evt.target?.result) setEditPhotoUrl(evt.target.result as string);
+    };
+    reader.readAsDataURL(file);
 
-  // Permanent Address District & Upazila suggestions
-  const currentDistrictObj = useMemo(
-    () => BANGLADESH_DISTRICTS.find(d => d.id === districtId) || BANGLADESH_DISTRICTS[0],
-    [districtId]
-  );
-
-  const permanentAddressSuggestions = useMemo(() => {
-    const distBn = currentDistrictObj?.nameBn || 'হবিগঞ্জ';
-    return [
-      `${distBn} সদর, ডাকঘর: ${distBn} সদর, গ্রাম: কলেজ পাড়া`,
-      `মাধবপুর, ডাকঘর: সায়হাম নগর, গ্রাম: নোয়াপাড়া (${distBn})`,
-      `চুনারুঘাট / শ্রীমঙ্গল রোড, ডাকঘর: চান্দপুর (${distBn})`,
-      `নবীগঞ্জ / বানিয়াচং, ডাকঘর: সদর, গ্রাম: উত্তর পাড়া (${distBn})`,
-    ];
-  }, [currentDistrictObj]);
-
-  // Pro-rata Leave Calculation (CL: 10, SL: 14, FL: 13, EL: 16)
-  const proRataLeave = useMemo(() => calculateProRataLeaves(joinDate), [joinDate]);
-
-  // Auto-generated Login Credentials (Username = CHARU, Password = Employee ID)
-  const loginCreds = useMemo(
-    () => generateEmployeeLoginCredentials(empId, 'CHARU', accessTag),
-    [empId, accessTag]
-  );
-
-  const selectedDeptObj = useMemo(
-    () => departments.find(d => d.id === selectedDeptId) || departments[0],
-    [departments, selectedDeptId]
-  );
-
-  const selectedEmpTypeObj = useMemo(
-    () => employeeTypes.find(t => t.id === selectedEmpTypeId) || employeeTypes[0],
-    [employeeTypes, selectedEmpTypeId]
-  );
-
-  // Sync employee type selection with access tag
-  const handleSelectEmpType = (typeId: string) => {
-    setSelectedEmpTypeId(typeId);
-    const found = employeeTypes.find(t => t.id === typeId);
-    if (found) {
-      setAccessTag(found.defaultAccessTag);
+    try {
+      setIsUploadingEditPhoto(true);
+      const ext = file.name.split('.').pop() || 'jpg';
+      const path = `employee-photos/${editingEmp.empId}-${Date.now()}.${ext}`;
+      const url = await uploadFileToStorage('avatars', path, file);
+      if (url) setEditPhotoUrl(url);
+    } catch (err) {
+      console.warn('Storage upload note:', err);
+    } finally {
+      setIsUploadingEditPhoto(false);
     }
   };
 
-  // Load a pre-existing unregistered factory worker into the form
-  const handleLoadExistingWorker = (worker: UnregisteredExistingWorker) => {
-    setEmpId(worker.empId);
-    setDeviceCode(worker.deviceCode);
-    setNidNumber(worker.idNumber);
-    setNameBn(worker.nameBn);
-    setNameEn(worker.nameEn);
-    setFatherNameBn(worker.fatherNameBn);
-    setMotherNameBn(worker.motherNameBn);
-    setDob(worker.dob);
-    setGender(worker.gender);
-    setPhone(worker.phone);
-    setDivisionId(worker.divisionId);
-    setDistrictId(worker.districtId);
-    setPermanentUpazilaDetails(worker.upazila);
-    setPresentAddress('চারু সিরামিক ফ্যাক্টরি কোয়ার্টার, মাধবপুর, হবিগঞ্জ');
-    setSelectedDeptId(worker.deptId);
-    setDesignationName(worker.designationNameBn);
-    setSelectedEmpTypeId(worker.employeeTypeId);
-    setAccessTag(worker.accessTag);
-    setJoinDate(worker.joinDate);
-    setShiftId(worker.shiftId);
-    setGrossSalary(worker.grossSalary);
-    handleDepartmentChange(worker.deptId);
-  };
-
-  // Submit & Onboard Employee into Master Database
-  const handleCompleteOnboarding = (e: React.FormEvent) => {
+  // Save changes to Supabase & State
+  const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nameBn.trim() || !empId.trim()) return;
+    if (!editingEmp) return;
 
-    const newEmployee: Employee = {
-      empId: empId.trim(),
-      deviceCode: deviceCode.trim() || empId.trim().padStart(8, '0'),
-      nameBn: nameBn.trim(),
-      nameEn: nameEn.trim() || nameBn.trim(),
-      photoUrl,
-      gender,
-      dob,
-      phone: phone.trim(),
-      workEmail: `emp${empId.trim()}@charuceramic.com`,
+    const selectedSecObj = CHARU_FACTORY_SECTIONS.find(
+      s => s.nameEn.toLowerCase() === editSection.toLowerCase() || s.nameBn === editSection
+    );
+
+    const updatedEmp: Employee = {
+      ...editingEmp,
+      nameBn: editNameBn.trim() || editingEmp.nameBn,
+      nameEn: editNameEn.trim() || editingEmp.nameEn,
+      fatherNameBn: editFatherName.trim(),
+      motherNameBn: editMotherName.trim(),
+      phone: editPhone.trim(),
+      dob: editDob,
+      homeDistrictId: editDistrictId,
+      deviceCode: editDeviceCode.trim() || editingEmp.empId,
+      status: editStatus,
+      photoUrl: editPhotoUrl || editingEmp.photoUrl,
       address: {
         permanent: {
-          divisionId,
-          districtId,
-          upazila: permanentUpazilaDetails,
-          details: `${permanentUpazilaDetails}, ${currentDistrictObj?.nameBn || ''}`,
+          divisionId: 'sylhet',
+          districtId: editDistrictId,
+          upazila: editPermDetails,
+          details: editPermDetails,
         },
         present: {
           divisionId: 'sylhet',
-          districtId: 'habiganj',
-          upazila: presentAddress,
-          details: presentAddress,
+          districtId: editDistrictId,
+          upazila: editPresentDetails,
+          details: editPresentDetails,
         },
       },
-      homeDistrictId: districtId,
       employment: {
-        joinDate,
-        confirmationDate: null,
-        type: selectedEmpTypeObj?.employmentTypeKey || 'permanent',
-        deptId: selectedDeptId,
-        deptName: selectedDeptObj?.nameEn || 'Casting & Moulding',
-        sectionId: `${selectedDeptId}-sec-1`,
-        sectionName: selectedSubSection || 'Main Section',
-        designationId:
-          accessTag === 'hod'
-            ? 'desig-2'
-            : accessTag === 'officer'
-            ? 'desig-4'
-            : 'desig-6',
-        designationName: designationName.trim() || 'অফিসার',
-        gradeId: accessTag === 'hod' ? 'G-2' : accessTag === 'officer' ? 'G-4' : 'G-6',
-        locationId: 'factory-habiganj',
-        managerEmpId: reportingBossEmpId || '1012',
-        hodEmpId: '1003',
+        ...editingEmp.employment,
+        deptId: selectedSecObj?.category.toLowerCase() || editingEmp.employment?.deptId || 'production',
+        deptName: selectedSecObj?.nameEn || editSection,
+        sectionId: selectedSecObj?.id || editingEmp.employment?.sectionId || 'casting',
+        sectionName: selectedSecObj?.nameEn || editSection,
+        designationName: editDesignation.trim() || editingEmp.employment?.designationName || 'Worker',
       },
-      schedule: {
-        defaultShiftId: shiftId,
-        weeklyOff: {
-          mode: 'weekday',
-          weekday: 5,
-        },
-      },
-      status: 'active',
       privateInfo: {
-        nid: nidNumber.trim(),
-        bloodGroup,
-        bank: {
-          bankName: 'Dutch-Bangla Bank PLC',
-          branch: 'Madhabpur Branch',
-          accountNo: `701.105.${empId.trim()}99`,
-          routing: '090360452',
-        },
-        family: [
-          { name: fatherNameBn, relation: 'Father', phone },
-          { name: motherNameBn, relation: 'Mother', phone },
-        ],
-        emergencyContact: { name: fatherNameBn, phone },
+        ...editingEmp.privateInfo,
+        nid: editNid.trim(),
+        bloodGroup: editBloodGroup,
         salary: {
-          gross: Number(grossSalary) || 20000,
-          basic: Math.round((Number(grossSalary) || 20000) * 0.6),
+          gross: Number(editSalary) || 22000,
+          basic: Math.round((Number(editSalary) || 22000) * 0.6),
           structureId: 'grade-standard',
         },
       },
-      isActive: true,
-      fatherNameBn,
-      motherNameBn,
-      idDocType: 'nid',
-      nidOrBrn: nidNumber.trim(),
-      employeeTypeId: selectedEmpTypeId,
-      employeeTypeNameBn: selectedEmpTypeObj?.nameBn || 'অফিসার (Officer)',
-      accessTag,
-      loginCredentials: {
-        username: loginCreds.username,
-        password: loginCreds.password,
-      },
       proRataLeaves: {
-        CL: proRataLeave.items.CL.roundedEntitlement,
-        SL: proRataLeave.items.SL.roundedEntitlement,
-        FL: proRataLeave.items.FL.roundedEntitlement,
-        EL: proRataLeave.items.EL.roundedEntitlement,
-        total: proRataLeave.totalRoundedEntitlement,
-      },
-      educationBn: educationBn.trim(),
-      presentAddressText: presentAddress.trim(),
-      reference: {
-        empId: referrerEmpId.trim(),
-        nameBn: referrerNameBn.trim(),
-        sectionName: referrerSectionBn.trim(),
-      },
-      approvalChain: {
-        reportingBossEmpId,
-        reportingBossName,
-        leaveApplyToName,
-        leaveApproverName,
+        CL: Number(editLeaveCL) || 10,
+        EL: Number(editLeaveEL) || 16,
+        SL: Number(editLeaveSL) || 14,
+        FL: Number(editLeaveFL) || 13,
+        total:
+          (Number(editLeaveCL) || 10) +
+          (Number(editLeaveEL) || 16) +
+          (Number(editLeaveSL) || 14) +
+          (Number(editLeaveFL) || 13),
       },
     };
 
-    // Upload photo to Supabase Storage if it's a base64 data URI, and provision Auth user
-    if (newEmployee.photoUrl && newEmployee.photoUrl.startsWith('data:')) {
-      uploadFileToStorage('avatars', `employees/${newEmployee.empId}.jpg`, newEmployee.photoUrl)
-        .then(publicUrl => {
-          onAddEmployee({ ...newEmployee, photoUrl: publicUrl });
-        })
-        .catch(console.error);
+    if (onUpdateEmployee) {
+      onUpdateEmployee(updatedEmp);
     }
-
-    const mappedRole =
-      accessTag === 'admin' ? 'hrManager' : accessTag === 'hod' ? 'hod' : 'employee';
-    const authEmail =
-      newEmployee.workEmail && newEmployee.workEmail.includes('@')
-        ? newEmployee.workEmail
-        : `${newEmployee.empId}@charu.com`;
-    const authPassword =
-      newEmployee.loginCredentials?.password && newEmployee.loginCredentials.password.length >= 6
-        ? newEmployee.loginCredentials.password
-        : `Charu@${newEmployee.empId}`;
-
-    createAuthUserViaServer({
-      email: authEmail,
-      password: authPassword,
-      empId: newEmployee.empId,
-      nameEn: newEmployee.nameEn,
-      nameBn: newEmployee.nameBn,
-      role: mappedRole,
-      deptId: newEmployee.employment.deptId,
-      deptNameEn: newEmployee.employment.deptName,
-      deptNameBn: newEmployee.employment.deptName,
-      avatarUrl: newEmployee.photoUrl,
-    }).catch(console.error);
-
-    onAddEmployee(newEmployee);
 
     if (onAddLeaveBalance) {
-      const newLeaveBalance: LeaveBalance = {
-        empId: newEmployee.empId,
-        year: proRataLeave.joinYear,
+      onAddLeaveBalance({
+        empId: updatedEmp.empId,
+        year: new Date().getFullYear(),
         balances: {
-          CL: {
-            entitled: proRataLeave.items.CL.roundedEntitlement,
-            used: 0,
-            pending: 0,
-            carried: 0,
-          },
-          SL: {
-            entitled: proRataLeave.items.SL.roundedEntitlement,
-            used: 0,
-            pending: 0,
-            carried: 0,
-          },
-          FL: {
-            entitled: proRataLeave.items.FL.roundedEntitlement,
-            used: 0,
-            pending: 0,
-            carried: 0,
-          },
-          EL: {
-            entitled: proRataLeave.items.EL.roundedEntitlement,
-            used: 0,
-            pending: 0,
-            carried: 0,
-          },
+          CL: { entitled: Number(editLeaveCL) || 10, used: 0, pending: 0, carried: 0 },
+          EL: { entitled: Number(editLeaveEL) || 16, used: 0, pending: 0, carried: 0 },
+          SL: { entitled: Number(editLeaveSL) || 14, used: 0, pending: 0, carried: 0 },
+          FL: { entitled: Number(editLeaveFL) || 13, used: 0, pending: 0, carried: 0 },
         },
-      };
-      onAddLeaveBalance(newLeaveBalance);
+      });
     }
 
-    setSuccessBanner({
-      nameBn: newEmployee.nameBn,
-      empId: newEmployee.empId,
-      username: loginCreds.username,
-      password: loginCreds.password,
-      deptBn: selectedDeptObj?.nameBn || '',
-      empTypeBn: selectedEmpTypeObj?.nameBn || '',
-      totalLeaveDays: proRataLeave.totalRoundedEntitlement,
-      referrerInfo: `${referrerNameBn} (আইডি #${toBanglaNumber(referrerEmpId)})`,
-      bossInfo: reportingBossName,
-    });
-
-    const nextNum = parseInt(empId, 10) + 1 || 1050;
-    setEmpId(String(nextNum));
-    setDeviceCode(String(nextNum).padStart(8, '0'));
+    setEditingEmp(null);
+    setEditToast(
+      locale === 'bn'
+        ? `${updatedEmp.nameBn} (#${updatedEmp.empId}) এর তথ্য সফলভাবে হালনাগাদ করা হয়েছে!`
+        : `Employee ${updatedEmp.nameEn} (#${updatedEmp.empId}) updated successfully!`
+    );
+    setTimeout(() => setEditToast(null), 4000);
   };
 
-  // Filtered directory list
+  // --------------------------------------------------------------------------
+  // Filtered employees for directory
+  // --------------------------------------------------------------------------
   const filteredEmployees = useMemo(() => {
-    return employees.filter(e => {
-      const q = searchQuery.toLowerCase();
-      const matchesSearch =
-        !q ||
-        e.nameEn.toLowerCase().includes(q) ||
-        e.nameBn.includes(searchQuery) ||
-        e.empId.toLowerCase().includes(q) ||
-        e.deviceCode.includes(q);
-      const matchesDept = deptFilter === 'all' || e.employment.deptId === deptFilter;
-      const matchesDist = districtFilter === 'all' || e.homeDistrictId === districtFilter;
-      return matchesSearch && matchesDept && matchesDist;
+    return employees.filter(emp => {
+      if (
+        sectionFilter !== 'all' &&
+        emp.employment?.sectionId !== sectionFilter &&
+        emp.employment?.deptId !== sectionFilter &&
+        emp.employment?.sectionName?.toLowerCase() !== sectionFilter.toLowerCase() &&
+        emp.employment?.deptName?.toLowerCase() !== sectionFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (districtFilter !== 'all' && emp.homeDistrictId !== districtFilter) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchName = emp.nameEn?.toLowerCase().includes(q) || emp.nameBn?.includes(q);
+        const matchId = emp.empId?.toLowerCase().includes(q) || (emp.deviceCode && emp.deviceCode.includes(q));
+        const matchPhone = emp.phone && emp.phone.includes(q);
+        if (!matchName && !matchId && !matchPhone) return false;
+      }
+      return true;
     });
-  }, [employees, searchQuery, deptFilter, districtFilter]);
+  }, [employees, sectionFilter, districtFilter, searchQuery]);
 
   return (
     <div className="space-y-6">
-      {/* =====================================================================
-          ADMIN EXECUTIVE HEADER BANNER (Bold Corporate Typography)
-         ===================================================================== */}
-      <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#062C21] via-[#0B3B2D] to-[#041D15] text-white p-6 sm:p-7 shadow-xl border border-emerald-500/30">
-        <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full bg-amber-400/10 blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      {/* Toast Notification Banner */}
+      {editToast && (
+        <div className="bg-emerald-50 border-2 border-emerald-500 rounded-2xl p-4 shadow-lg flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span className="text-sm font-black text-emerald-950">{editToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditToast(null)}
+            className="p-1 text-emerald-600 hover:text-emerald-900 rounded-lg"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Top Banner & Mode Switcher */}
+      <div className="bg-gradient-to-r from-[#042F2E] via-[#0F3836] to-[#042F2E] rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-emerald-800/40">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-xs font-black tracking-wide">
-              <ShieldCheck className="w-4 h-4" />
-              <span>অ্যাডমিন এক্সক্লুসিভ — এমপ্লয়ি অনবোর্ডিং ও ডাটাবেজ ইমপোর্ট</span>
+            <div className="flex items-center gap-2.5">
+              <span className="px-3 py-1 rounded-full bg-amber-400 text-[#042F2E] text-xs font-black tracking-wider uppercase">
+                CHARU HR • অনবোর্ডিং ও মাস্টার ডিরেক্টরি
+              </span>
+              <span className="text-xs text-emerald-200/80 font-bold">
+                চারু সিরামিক ইন্ডাস্ট্রিজ লিমিটেড — মাধবপুর, হবিগঞ্জ
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              নতুন কর্মী নিয়োগ, রেফারেন্স অটো-ফিল ও মাস্টার ডাটাবেজ এন্ট্রি
+              {locale === 'bn'
+                ? 'কর্মী অনবোর্ডিং, সিভির ছকে এন্ট্রি ও মাস্টার ডিরেক্টরি'
+                : 'Employee Onboarding & Master Directory'}
             </h1>
-            <p className="text-sm sm:text-base font-semibold text-emerald-100/95 max-w-3xl leading-relaxed">
-              সহজ ম্যানুয়াল ফর্মে কর্মীর নাম, বাবা-মায়ের নাম, বর্তমান ও স্থায়ী ঠিকানা (হোভার অটো-সাজেশনসহ), শিক্ষাগত যোগ্যতা, স্যালারি, কোম্পানি রেফারেন্স (আইডি দিলেই নাম ও সেকশন অটো-ফিল) এবং রিপোর্টিং বস ও ছুটি অনুমোদনকারী নির্ধারণ করুন।
+            <p className="text-sm font-semibold text-emerald-100/90 max-w-3xl leading-relaxed">
+              {locale === 'bn'
+                ? 'কোম্পানির অফিসিয়াল জীবন বৃত্তান্ত (CV) ফরম্যাটে ১ থেকে ২০ পর্যন্ত সকল তথ্য পূরণ, ১৮টি সেকশনের ফিল্টারিং, ছুটি (CL, EL, SL, FL) বরাদ্দ এবং ডিরেক্টরি থেকে যেকোনো কর্মীর তথ্য এডিট করুন।'
+                : 'Input employee details following company official CV format, 18 factory sections hover autocomplete, allocate leave quotas, and edit existing employees.'}
             </p>
           </div>
 
-          {/* Primary Mode Switcher */}
-          <div className="flex flex-wrap items-center gap-2.5 bg-black/35 p-1.5 rounded-2xl border border-white/15 self-start lg:self-center shrink-0">
+          {/* Mode Switcher Buttons */}
+          <div className="flex items-center gap-2 bg-black/40 p-1.5 rounded-2xl border border-white/15 shrink-0 self-start lg:self-center">
             <button
               type="button"
               onClick={() => setActiveTab('onboarding')}
-              className={`px-4 py-2.5 rounded-xl text-sm font-extrabold flex items-center gap-2 transition ${
+              className={`px-4 py-2.5 rounded-xl text-sm font-black flex items-center gap-2 transition ${
                 activeTab === 'onboarding'
                   ? 'bg-amber-400 text-[#042F2E] shadow-md'
                   : 'text-white/85 hover:text-white hover:bg-white/10'
               }`}
             >
               <UserPlus className="w-4 h-4" />
-              <span>নতুন অনবোর্ডিং ফর্ম</span>
+              <span>{locale === 'bn' ? 'জীবন বৃত্তান্ত ফরম (CV)' : 'Onboarding CV Form'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('directory')}
-              className={`px-4 py-2.5 rounded-xl text-sm font-extrabold flex items-center gap-2 transition ${
+              className={`px-4 py-2.5 rounded-xl text-sm font-black flex items-center gap-2 transition ${
                 activeTab === 'directory'
                   ? 'bg-amber-400 text-[#042F2E] shadow-md'
                   : 'text-white/85 hover:text-white hover:bg-white/10'
               }`}
             >
               <Users className="w-4 h-4" />
-              <span>মাস্টার কর্মী তালিকা ({toBanglaNumber(employees.length)})</span>
+              <span>
+                {locale === 'bn'
+                  ? `মাস্টার কর্মী তালিকা (${toBanglaDigits(employees.length)})`
+                  : `Master Directory (${employees.length})`}
+              </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* =====================================================================
-          SUCCESS BANNER AFTER ONBOARDING
-         ===================================================================== */}
-      {successBanner && (
-        <div className="rounded-3xl bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-950 text-white p-6 border-2 border-emerald-400/50 shadow-xl animate-in fade-in">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-400 text-emerald-950 flex items-center justify-center shrink-0 shadow-lg">
-                <CheckCircle2 className="w-7 h-7 stroke-[2.5]" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 text-xs font-extrabold">
-                  অনবোর্ডিং ও ডাটাবেজ রেজিস্ট্রেশন সফলভাবে সম্পন্ন!
-                </div>
-                <h3 className="text-xl font-black text-white">
-                  {successBanner.nameBn} — সফলভাবে ডাটাবেজে যুক্ত হয়েছেন!
-                </h3>
-                <p className="text-sm font-bold text-emerald-100">
-                  বিভাগ: <span className="text-amber-300">{successBanner.deptBn}</span> · ক্যাটাগরি:{' '}
-                  <span className="text-amber-300">{successBanner.empTypeBn}</span> · রেফারেন্স:{' '}
-                  <span className="text-amber-300">{successBanner.referrerInfo}</span> · রিপোর্টিং বস:{' '}
-                  <span className="text-amber-300">{successBanner.bossInfo}</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 bg-black/40 p-4 rounded-2xl border border-white/15">
-              <div className="px-3 py-1.5 rounded-xl bg-white/10">
-                <div className="text-xs font-bold text-emerald-300 uppercase">ইউজারনেম</div>
-                <div className="text-base font-black text-white tracking-wider">
-                  {successBanner.username}
-                </div>
-              </div>
-              <div className="px-3 py-1.5 rounded-xl bg-white/10">
-                <div className="text-xs font-bold text-amber-300 uppercase">পাসওয়ার্ড (আইডি)</div>
-                <div className="text-base font-black text-amber-300 tracking-wider">
-                  {successBanner.password}
-                </div>
-              </div>
-              <div className="px-3 py-1.5 rounded-xl bg-white/10">
-                <div className="text-xs font-bold text-emerald-300 uppercase">মোট ছুটি বরাদ্দ</div>
-                <div className="text-base font-black text-white">
-                  {toBanglaNumber(successBanner.totalLeaveDays)} দিন
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSuccessBanner(null)}
-                className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold text-white"
-              >
-                বন্ধ করুন
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          TAB 1: SIMPLIFIED MANUAL ONBOARDING & LEGACY IMPORT
-         ===================================================================== */}
+      {/* =======================================================================
+          TAB 1: OFFICIAL CV ONBOARDING FORM
+         ======================================================================= */}
       {activeTab === 'onboarding' ? (
-        <div className="space-y-6">
-          {/* Quick 1-Click Bar: Existing Unregistered Floor Personnel */}
-          <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-5 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-800 flex items-center justify-center font-black">
-                  <UploadCloud className="w-5 h-5 text-amber-700" />
-                </div>
-                <div>
-                  <h3 className="text-base sm:text-lg font-black text-[#1E1314]">
-                    কারখানায় কর্মরত অ-নিবন্ধিত কর্মীদের ১-ক্লিকে ডাটাবেজে ইমপোর্ট করুন
-                  </h3>
-                  <p className="text-xs sm:text-sm font-semibold text-[#5E4D4E]">
-                    নিচের যেকোনো কর্মীর কার্ডে ক্লিক করলে তার সকল তথ্য স্বয়ংক্রিয়ভাবে নিচের ম্যানুয়াল ফর্মে লোড হবে
-                  </p>
-                </div>
-              </div>
-              <span className="px-3.5 py-1.5 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold border border-amber-300 self-start sm:self-center">
-                অপেক্ষমাণ কর্মী: {toBanglaNumber(EXISTING_UNREGISTERED_WORKERS.length)} জন
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {EXISTING_UNREGISTERED_WORKERS.map(w => {
-                const alreadyAdded = employees.some(e => e.empId === w.empId);
-                return (
-                  <button
-                    key={w.empId}
-                    type="button"
-                    onClick={() => handleLoadExistingWorker(w)}
-                    className={`text-left p-3.5 rounded-2xl border-2 transition flex flex-col justify-between gap-2 ${
-                      alreadyAdded
-                        ? 'bg-emerald-50/70 border-emerald-300'
-                        : 'bg-[#FBF6F2] hover:bg-white border-[#E6DCD2] hover:border-[#EC1C24] shadow-2xs'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="px-2 py-0.5 rounded-md bg-[#1E1314] text-white text-xs font-black">
-                          আইডি #{toBanglaNumber(w.empId)}
-                        </span>
-                        <span className="text-xs font-extrabold text-[#EC1C24]">
-                          {w.districtNameBn}
-                        </span>
-                      </div>
-                      <div className="text-sm font-black text-[#1E1314] mt-2 truncate">
-                        {w.nameBn}
-                      </div>
-                      <div className="text-xs font-bold text-[#5E4D4E] mt-0.5 truncate">
-                        {w.designationNameBn}
-                      </div>
-                    </div>
-                    <div className="pt-2 border-t border-[#E6DCD2] flex items-center justify-between text-xs font-extrabold">
-                      <span className="text-[#5E4D4E]">বেতন: ৳{toBanglaNumber(w.grossSalary)}</span>
-                      <span className="text-emerald-700">
-                        {alreadyAdded ? '✓ যুক্ত হয়েছে' : 'ফর্মে লোড করুন →'}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <form onSubmit={handleCompleteOnboarding} className="space-y-6">
-            {/* =================================================================
-                STEP 1: MANUAL PERSONAL DETAILS, ADDRESS (HOVER AUTOCOMPLETE),
-                        EDUCATION, NID, MOBILE, SALARY & COMPANY REFERENCE
-               ================================================================= */}
-            <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 sm:p-7 shadow-sm space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#F0E6DD] pb-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-[#EC1C24] text-white flex items-center justify-center font-black text-lg shadow-md">
-                    ১
-                  </div>
-                  <div>
-                    <h2 className="text-lg sm:text-xl font-black text-[#1E1314]">
-                      ব্যক্তিগত তথ্য, বর্তমান ও স্থায়ী ঠিকানা, শিক্ষা, বেতন এবং কোম্পানি রেফারেন্স
-                    </h2>
-                    <p className="text-xs sm:text-sm font-bold text-[#5E4D4E]">
-                      ম্যানুয়াল এন্ট্রি সিস্টেম — বর্তমান ঠিকানা ও শিক্ষায় মাউস হোভার বা টাইপ করলে অটো-সাজেশন আসবে
-                    </p>
-                  </div>
-                </div>
-                <span className="px-3.5 py-1.5 rounded-xl bg-[#FDE8E9] text-[#EC1C24] text-xs font-black border border-[#EC1C24]/25 self-start sm:self-center">
-                  ধাপ ১ / ৩ • ম্যানুয়াল প্রোফাইল
-                </span>
-              </div>
-
-              {/* Row 1: Name (Bangla + English), Father's Name, Mother's Name */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    কর্মীর নাম (বাংলা) <span className="text-[#EC1C24]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={nameBn}
-                    onChange={e => setNameBn(e.target.value)}
-                    placeholder="যেমন: মোঃ সাইফুল ইসলাম চৌধুরী"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    কর্মীর নাম (ইংরেজি - English) <span className="text-[#EC1C24]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={nameEn}
-                    onChange={e => setNameEn(e.target.value)}
-                    placeholder="e.g. Md. Saiful Islam Chowdhury"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    বাবার নাম (Father's Name) <span className="text-[#EC1C24]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fatherNameBn}
-                    onChange={e => setFatherNameBn(e.target.value)}
-                    placeholder="বাবার পূর্ণ নাম লিখুন"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    মায়ের নাম (Mother's Name) <span className="text-[#EC1C24]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={motherNameBn}
-                    onChange={e => setMotherNameBn(e.target.value)}
-                    placeholder="মায়ের পূর্ণ নাম লিখুন"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Row 2: Present Address (with Hover/Typing Autocomplete) & Permanent Address */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2">
-                {/* PRESENT ADDRESS WITH HOVER / TYPE-AHEAD SUGGESTIONS */}
-                <div
-                  className="p-4 rounded-2xl bg-[#FBF6F2] border-2 border-[#E6DCD2] space-y-3 relative"
-                  onMouseEnter={() => setShowPresentHover(true)}
-                  onMouseLeave={() => setShowPresentHover(false)}
-                >
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-black text-[#1E1314] flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-[#EC1C24]" />
-                      <span>প্রেজেন্ট অ্যাড্রেস / বর্তমান ঠিকানা (টাইপ বা হোভার করুন)</span>
-                    </label>
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold border border-amber-300">
-                      হোভার অটো-সাজেশন
-                    </span>
-                  </div>
-
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={presentAddress}
-                      onFocus={() => setShowPresentHover(true)}
-                      onChange={e => {
-                        setPresentAddress(e.target.value);
-                        setShowPresentHover(true);
-                      }}
-                      placeholder="বর্তমান আবাসিক ঠিকানা বা কোয়ার্টার লিখুন..."
-                      className="w-full px-4 py-3 pr-10 rounded-xl bg-white border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:border-[#EC1C24] focus:outline-none"
-                    />
-                    <ChevronDown className="w-4 h-4 text-[#5E4D4E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-
-                    {/* Hover / Focus Autocomplete Dropdown */}
-                    {showPresentHover && (
-                      <div className="mt-2 p-2.5 rounded-2xl bg-white border-2 border-[#EC1C24]/40 shadow-xl space-y-1.5 z-30">
-                        <div className="flex items-center justify-between px-2 py-1 text-xs font-extrabold text-[#5E4D4E] border-b border-[#F0E6DD]">
-                          <span>প্রেজেন্ট অ্যাড্রেস কুইক সাজেশন (ক্লিক করে সিলেক্ট করুন):</span>
-                          <button
-                            type="button"
-                            onClick={() => setShowPresentHover(false)}
-                            className="text-[#EC1C24] font-black"
-                          >
-                            বন্ধ ✕
-                          </button>
-                        </div>
-                        <div className="max-h-44 overflow-y-auto space-y-1">
-                          {filteredPresentSuggestions.map((addr, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => {
-                                setPresentAddress(addr);
-                                setShowPresentHover(false);
-                              }}
-                              className={`w-full text-left px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-between ${
-                                presentAddress === addr
-                                  ? 'bg-[#FDE8E9] text-[#EC1C24]'
-                                  : 'hover:bg-[#FBF6F2] text-[#1E1314]'
-                              }`}
-                            >
-                              <span>{addr}</span>
-                              <span className="text-xs font-extrabold text-[#EC1C24] shrink-0 ml-2">
-                                সিলেক্ট
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* PERMANENT ADDRESS (Division + 64 District + Upazila/Village with Hover) */}
-                <div
-                  className="p-4 rounded-2xl bg-[#FBF6F2] border-2 border-[#E6DCD2] space-y-3"
-                  onMouseEnter={() => setShowPermHover(true)}
-                  onMouseLeave={() => setShowPermHover(false)}
-                >
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-black text-[#1E1314] flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-emerald-700" />
-                      <span>পার্মানেন্ট অ্যাড্রেস / স্থায়ী ঠিকানা (৬৪ জেলা ম্যাপে যুক্ত)</span>
-                    </label>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-xs font-extrabold border border-emerald-300">
-                      জেলা: {currentDistrictObj?.nameBn}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <span className="block text-xs font-extrabold text-[#5E4D4E] mb-1">
-                        স্থায়ী বিভাগ (Division)
-                      </span>
-                      <select
-                        value={divisionId}
-                        onChange={e => {
-                          const newDiv = e.target.value;
-                          setDivisionId(newDiv);
-                          const firstDist = BANGLADESH_DISTRICTS.find(
-                            d => d.divisionId === newDiv
-                          );
-                          if (firstDist) setDistrictId(firstDist.id);
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:border-[#EC1C24] focus:outline-none"
-                      >
-                        {BANGLADESH_DIVISIONS.map(div => (
-                          <option key={div.id} value={div.id}>
-                            {div.nameBn} ({div.nameEn})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <span className="block text-xs font-extrabold text-[#5E4D4E] mb-1">
-                        স্থায়ী জেলা (৬৪ জেলা)
-                      </span>
-                      <select
-                        value={districtId}
-                        onChange={e => {
-                          const dId = e.target.value;
-                          setDistrictId(dId);
-                          const found = BANGLADESH_DISTRICTS.find(d => d.id === dId);
-                          if (found) setDivisionId(found.divisionId);
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:border-[#EC1C24] focus:outline-none"
-                      >
-                        {BANGLADESH_DISTRICTS.map(d => (
-                          <option key={d.id} value={d.id}>
-                            {d.nameBn} ({d.nameEn})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <input
-                      type="text"
-                      value={permanentUpazilaDetails}
-                      onFocus={() => setShowPermHover(true)}
-                      onChange={e => setPermanentUpazilaDetails(e.target.value)}
-                      placeholder="উপজেলা, ডাকঘর ও গ্রামের নাম লিখুন..."
-                      className="w-full px-4 py-2.5 rounded-xl bg-white border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:border-[#EC1C24] focus:outline-none"
-                    />
-                    {showPermHover && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {permanentAddressSuggestions.map((sug, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => {
-                              setPermanentUpazilaDetails(sug);
-                              setShowPermHover(false);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
-                          >
-                            + {sug}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 3: Educational Qualification (with Hover), NID Number, Mobile Number, Salary */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
-                {/* Education with Hover Autocomplete */}
-                <div
-                  className="relative"
-                  onMouseEnter={() => setShowEduHover(true)}
-                  onMouseLeave={() => setShowEduHover(false)}
-                >
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <GraduationCap className="w-4 h-4 text-[#EC1C24]" />
-                    <span>শিক্ষাগত যোগ্যতা (হোভার/টাইপ)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={educationBn}
-                    onFocus={() => setShowEduHover(true)}
-                    onChange={e => {
-                      setEducationBn(e.target.value);
-                      setShowEduHover(true);
-                    }}
-                    placeholder="যেমন: বি.এসসি ইঞ্জিনিয়ারিং / ডিপ্লোমা / এইচএসসি"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                  {showEduHover && (
-                    <div className="mt-1.5 p-2 rounded-2xl bg-white border-2 border-[#EC1C24]/30 shadow-xl max-h-44 overflow-y-auto space-y-1 z-30">
-                      {filteredEduSuggestions.map((edu, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => {
-                            setEducationBn(edu);
-                            setShowEduHover(false);
-                          }}
-                          className="w-full text-left px-3 py-1.5 rounded-lg hover:bg-[#FBF6F2] text-xs font-bold text-[#1E1314] block"
-                        >
-                          {edu}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* NID / Birth Reg Number */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <FileBadge className="w-4 h-4 text-[#EC1C24]" />
-                    <span>এনআইডি / জন্ম নিবন্ধন নম্বর <span className="text-[#EC1C24]">*</span></span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={nidNumber}
-                    onChange={e => setNidNumber(e.target.value)}
-                    placeholder="১০, ১৩ বা ১৭ ডিজিটের এনআইডি নম্বর"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                {/* Mobile Number */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <Phone className="w-4 h-4 text-emerald-700" />
-                    <span>মোবাইল নাম্বার <span className="text-[#EC1C24]">*</span></span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    placeholder="+88017XXXXXXXX"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                {/* Gross Salary */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <Banknote className="w-4 h-4 text-amber-700" />
-                    <span>মাসিক মোট বেতন (Gross Salary ৳) <span className="text-[#EC1C24]">*</span></span>
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    value={grossSalary}
-                    onChange={e => setGrossSalary(Number(e.target.value))}
-                    placeholder="22500"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-black text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Row 4: INTERNAL COMPANY REFERENCE ("রেফারেন্স — আমাদের কোম্পানির কোন লোকটা তাকে রেফার করছে") */}
-              <div
-                className="p-5 rounded-2xl bg-gradient-to-r from-[#FFF8F1] via-[#FBF6F2] to-[#F3FBF7] border-2 border-amber-400/60 space-y-4"
-                onMouseEnter={() => setShowReferrerHover(true)}
-                onMouseLeave={() => setShowReferrerHover(false)}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black shadow-xs">
-                      <UserCheck className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-base font-black text-[#1E1314]">
-                        রেফারেন্স (কোম্পানির অভ্যন্তরীণ রেফারকারী কর্মীর তথ্য — ডাটাবেজ অটো-ফিল)
-                      </h3>
-                      <p className="text-xs sm:text-sm font-bold text-[#5E4D4E]">
-                        আমাদের কোম্পানির যে কর্মী তাকে রেফার করেছেন তার <strong className="text-[#EC1C24]">আইডি (ID)</strong> লিখলেই ডাটাবেজ থেকে স্বয়ংক্রিয়ভাবে তার নাম ও সেকশন চলে আসবে!
-                      </p>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-extrabold border self-start sm:self-center ${
-                      referrerAutoMatched
-                        ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
-                        : 'bg-amber-100 text-amber-900 border-amber-300'
-                    }`}
-                  >
-                    {referrerAutoMatched
-                      ? '✓ ডাটাবেজ থেকে রেফারকারী ভেরিফাইড'
-                      : 'আইডি লিখুন অথবা নিচের তালিকা থেকে বাছাই করুন'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* Referrer ID Input */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      রেফারকারী কর্মীর আইডি (Referrer ID)
-                    </label>
-                    <input
-                      type="text"
-                      value={referrerEmpId}
-                      onFocus={() => setShowReferrerHover(true)}
-                      onChange={e => handleReferrerIdChange(e.target.value)}
-                      placeholder="যেমন: 1001, 1002, 1003, 1012..."
-                      className="w-full px-4 py-3 rounded-xl bg-white border-2 border-amber-500 text-sm font-black text-[#1E1314] focus:border-[#EC1C24] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Referrer Name (Auto-filled from DB) */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      রেফারকারী কর্মীর নাম (অটো-ফিল)
-                    </label>
-                    <input
-                      type="text"
-                      value={referrerNameBn}
-                      onChange={e => setReferrerNameBn(e.target.value)}
-                      placeholder="আইডি দিলে নাম অটো বসবে"
-                      className="w-full px-4 py-3 rounded-xl bg-emerald-50/70 border-2 border-emerald-400 text-sm font-black text-emerald-950 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Referrer Section/Department (Auto-filled from DB) */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      রেফারকারীর সেকশন ও পদবী (অটো-ফিল)
-                    </label>
-                    <input
-                      type="text"
-                      value={referrerSectionBn}
-                      onChange={e => setReferrerSectionBn(e.target.value)}
-                      placeholder="আইডি দিলে সেকশন অটো বসবে"
-                      className="w-full px-4 py-3 rounded-xl bg-emerald-50/70 border-2 border-emerald-400 text-sm font-black text-emerald-950 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Quick Hover / Click Bar of Existing Company Employees for 1-Click Reference Test */}
-                {showReferrerHover && (
-                  <div className="pt-2 border-t border-amber-300/60">
-                    <div className="text-xs font-extrabold text-[#5E4D4E] mb-2">
-                      ডাটাবেজের বিদ্যমান কর্মীদের তালিকা (ক্লিক করলেই রেফারেন্স অটো-ফিল হবে):
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {employees.slice(0, 8).map(emp => (
-                        <button
-                          key={emp.empId}
-                          type="button"
-                          onClick={() => handleSelectReferrerEmployee(emp)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 ${
-                            referrerEmpId === emp.empId
-                              ? 'bg-[#EC1C24] text-white border-[#EC1C24] shadow-xs'
-                              : 'bg-white hover:bg-amber-50 text-[#1E1314] border-[#D9CEC5]'
-                          }`}
-                        >
-                          <span className="font-black">#{toBanglaNumber(emp.empId)}</span>
-                          <span>•</span>
-                          <span>{emp.nameBn}</span>
-                          <span className="opacity-75">({emp.employment.deptName})</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* =================================================================
-                STEP 2: EMPLOYEE TYPE, DEPARTMENT, DESIGNATION (HOVER),
-                        JOINING DATE & REPORTING BOSS / LEAVE APPROVAL CHAIN
-               ================================================================= */}
-            <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 sm:p-7 shadow-sm space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#F0E6DD] pb-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-lg shadow-md">
-                    ২
-                  </div>
-                  <div>
-                    <h2 className="text-lg sm:text-xl font-black text-[#1E1314]">
-                      এমপ্লয়ি টাইপ, বিভাগ, পদবী (হোভার অটো-সাজেশন), জয়েনিং ডেট ও ছুটি অনুমোদন চেইন
-                    </h2>
-                    <p className="text-xs sm:text-sm font-bold text-[#5E4D4E]">
-                      কর্মী কি অফিসার, ডিপার্টমেন্ট হেড, ওয়ার্কার নাকি ক্যাজুয়াল এবং তার রিপোর্টিং বস ও ছুটি অনুমোদনকারী কে তা নির্ধারণ করুন
-                    </p>
-                  </div>
-                </div>
-
-                {/* Shortcut to Settings / Power Control where Employee Types & Departments are created */}
-                {onNavigateSettings && (
-                  <button
-                    type="button"
-                    onClick={onNavigateSettings}
-                    className="px-4 py-2.5 rounded-xl bg-[#FBF6F2] hover:bg-[#1E1314] text-[#1E1314] hover:text-white border-2 border-[#D9CEC5] text-xs font-extrabold flex items-center gap-2 transition self-start sm:self-center shrink-0"
-                  >
-                    <Settings className="w-4 h-4 text-[#EC1C24]" />
-                    <span>নতুন বিভাগ / এমপ্লয়ি টাইপ তৈরি করুন (সেটিংস ও ক্ষমতা বণ্টন) →</span>
-                  </button>
-                )}
-              </div>
-
-              {/* 2A. Select Employee Type Cards (Officer, Department Head, Worker, Casual — synced from Settings) */}
-              <div className="space-y-2.5">
-                <label className="block text-sm font-black text-[#1E1314]">
-                  ১. এমপ্লয়ি টাইপ নির্বাচন করুন (সেটিংস থেকে নিয়ন্ত্রিত — অফিসার / ডিপার্টমেন্ট হেড / ওয়ার্কার / ক্যাজুয়াল)
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                  {employeeTypes.map(t => {
-                    const isSelected = selectedEmpTypeId === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => handleSelectEmpType(t.id)}
-                        className={`text-left p-4 rounded-2xl border-2 transition flex flex-col justify-between gap-2 ${
-                          isSelected
-                            ? 'bg-[#1E1314] text-white border-[#EC1C24] shadow-md'
-                            : 'bg-[#FBF6F2] hover:bg-white text-[#1E1314] border-[#D9CEC5]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="px-2.5 py-0.5 rounded-full text-xs font-black text-white"
-                            style={{ backgroundColor: t.badgeColor }}
-                          >
-                            {t.defaultAccessTag.toUpperCase()}
-                          </span>
-                          {isSelected && (
-                            <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
-                          )}
-                        </div>
-                        <div>
-                          <div className="text-base font-black leading-snug">{t.nameBn}</div>
-                          <div
-                            className={`text-xs font-bold mt-1 line-clamp-2 ${
-                              isSelected ? 'text-white/80' : 'text-[#5E4D4E]'
-                            }`}
-                          >
-                            {t.descriptionBn}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 2B. Employee ID, Department, Sub-section, Designation (Hover Auto-Suggest), Joining Date, Shift */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-                {/* Employee ID */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    এমপ্লয়ি আইডি (Employee ID — পাসওয়ার্ড হিসেবে ব্যবহৃত হবে) <span className="text-[#EC1C24]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={empId}
-                    onChange={e => {
-                      setEmpId(e.target.value);
-                      setDeviceCode(e.target.value.padStart(8, '0'));
-                    }}
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-black text-[#EC1C24] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                {/* Department Selector */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <Building2 className="w-4 h-4 text-emerald-700" />
-                    <span>বিভাগ / ডিপার্টমেন্ট (Department) <span className="text-[#EC1C24]">*</span></span>
-                  </label>
-                  <select
-                    value={selectedDeptId}
-                    onChange={e => handleDepartmentChange(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  >
-                    {departments.map(dept => (
-                      <option key={dept.id} value={dept.id}>
-                        {dept.nameBn} ({dept.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Sub-section Selector */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    সাব-সেকশন / প্রোডাকশন লাইন
-                  </label>
-                  <select
-                    value={selectedSubSection}
-                    onChange={e => setSelectedSubSection(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  >
-                    {(selectedDeptObj?.subSections || ['Main Line']).map((sub, i) => (
-                      <option key={i} value={sub}>
-                        {sub}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Designation with Hover / Type-ahead Autocomplete ("ইঞ্জিনিয়ার, অ্যাসিস্ট্যান্ট ইঞ্জিনিয়ার") */}
-                <div
-                  className="relative"
-                  onMouseEnter={() => setShowDesigHover(true)}
-                  onMouseLeave={() => setShowDesigHover(false)}
-                >
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Briefcase className="w-4 h-4 text-[#EC1C24]" />
-                      <span>পদবী / ডেজিগনেশন (হোভার বা টাইপ করুন)</span>
-                    </span>
-                    <span className="text-xs font-extrabold text-[#EC1C24]">অটো-সাজেশন</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={designationName}
-                    onFocus={() => setShowDesigHover(true)}
-                    onChange={e => {
-                      setDesignationName(e.target.value);
-                      setShowDesigHover(true);
-                    }}
-                    placeholder="যেমন: ইঞ্জিনিয়ার / অ্যাসিস্ট্যান্ট ইঞ্জিনিয়ার / অপারেটর"
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-
-                  {showDesigHover && (
-                    <div className="mt-1.5 p-2.5 rounded-2xl bg-white border-2 border-[#EC1C24]/40 shadow-xl max-h-52 overflow-y-auto space-y-1 z-30">
-                      <div className="text-xs font-extrabold text-[#5E4D4E] px-2 py-1 border-b border-[#F0E6DD] flex items-center justify-between">
-                        <span>পদবী তালিকা (ক্লিক করলেই সিলেক্ট হবে):</span>
-                        <button
-                          type="button"
-                          onClick={() => setShowDesigHover(false)}
-                          className="text-[#EC1C24] font-black"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      {filteredDesignationSuggestions.map(d => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => {
-                            setDesignationName(d.titleBn);
-                            setShowDesigHover(false);
-                          }}
-                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#FBF6F2] text-xs sm:text-sm font-bold text-[#1E1314] flex items-center justify-between"
-                        >
-                          <span>{d.titleBn}</span>
-                          <span className="px-2 py-0.5 rounded bg-[#F0E6DD] text-[11px] font-extrabold text-[#5E4D4E] uppercase">
-                            {d.category}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Joining Date */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5 flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-[#EC1C24]" />
-                    <span>জয়েনিং ডেট (Joining Date — ছুটি হিসাবের ভিত্তি) <span className="text-[#EC1C24]">*</span></span>
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={joinDate}
-                    onChange={e => setJoinDate(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-black text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  />
-                </div>
-
-                {/* Shift Selector */}
-                <div>
-                  <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                    নির্ধারিত কাজের শিফট (Assigned Shift)
-                  </label>
-                  <select
-                    value={shiftId}
-                    onChange={e => setShiftId(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#FBF6F2] border-2 border-[#D9CEC5] text-sm font-bold text-[#1E1314] focus:bg-white focus:border-[#EC1C24] focus:outline-none"
-                  >
-                    <option value="general">জেনারেল শিফট (০৮:০০ - ১৭:০০)</option>
-                    <option value="shiftA">মর্নিং শিফট A (০৬:০০ - ১৪:০০)</option>
-                    <option value="shiftB">ইভিনিং শিফট B (১৪:০০ - ২২:০০)</option>
-                    <option value="shiftC">নাইট শিফট C (২২:০০ - ০৬:০০)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* 2C. REPORTING BOSS & LEAVE APPROVAL HIERARCHY ("তার রিপোর্টিং বস কে এবং সে কার কাছে ছুটি চাইবে ও কে অনুমোদন দেবে") */}
-              <div className="p-5 rounded-2xl bg-gradient-to-r from-[#F0F7FF] via-[#F8FAFC] to-[#F0FDF4] border-2 border-blue-300 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black">
-                      <GitBranch className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-base font-black text-[#1E1314]">
-                        রিপোর্টিং বস এবং ছুটি আবেদন ও অনুমোদন চেইন (Reporting Boss & Leave Approval Hierarchy)
-                      </h3>
-                      <p className="text-xs sm:text-sm font-bold text-[#5E4D4E]">
-                        এই কর্মীর সরাসরি রিপোর্টিং বস কে, সে ছুটির জন্য কার কাছে আবেদন করবে এবং চূড়ান্ত ছুটি কে অনুমোদন দেবে
-                      </p>
-                    </div>
-                  </div>
-                  <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-900 text-xs font-extrabold border border-blue-300">
-                    অটো-লিঙ্কড অ্যাপ্রুভাল চেইন
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {/* 1. Direct Reporting Boss */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      ১. সরাসরি রিপোর্টিং বস (Reporting Boss)
-                    </label>
-                    <select
-                      value={reportingBossEmpId}
-                      onChange={e => handleReportingBossSelect(e.target.value)}
-                      className="w-full px-3.5 py-3 rounded-xl bg-white border-2 border-blue-400 text-sm font-bold text-[#1E1314] focus:outline-none"
-                    >
-                      {employees.map(emp => (
-                        <option key={emp.empId} value={emp.empId}>
-                          {emp.nameBn} (#{toBanglaNumber(emp.empId)} — {emp.employment.designationName})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* 2. Leave Application Recipient (1st Level) */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      ২. ছুটির জন্য কার কাছে আবেদন করবে (১ম স্তর)
-                    </label>
-                    <input
-                      type="text"
-                      value={leaveApplyToName}
-                      onChange={e => setLeaveApplyToName(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl bg-white border-2 border-blue-300 text-sm font-bold text-[#1E1314] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* 3. Final Leave Approver (HOD / HR Admin) */}
-                  <div>
-                    <label className="block text-sm font-extrabold text-[#1E1314] mb-1.5">
-                      ৩. চূড়ান্ত ছুটি কে অনুমোদন দেবে (Final Approver)
-                    </label>
-                    <input
-                      type="text"
-                      value={leaveApproverName}
-                      onChange={e => setLeaveApproverName(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl bg-white border-2 border-emerald-400 text-sm font-bold text-emerald-950 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* =================================================================
-                STEP 3: AUTO LOGIN CREDENTIALS (USERNAME = CHARU, PASSWORD = EMP ID)
-                        & PRO-RATA LEAVE CALCULATOR (CL:10, SL:14, FL:13, EL:16)
-               ================================================================= */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left 5 Cols: Auto Login Credentials Card */}
-              <div className="lg:col-span-5 bg-gradient-to-br from-[#161213] via-[#221719] to-[#2C1417] text-white rounded-3xl p-6 border-2 border-[#EC1C24]/40 shadow-lg flex flex-col justify-between space-y-5">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EC1C24] text-white text-xs font-black">
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>ধাপ ৩A • লগইন অ্যাক্সেস ও পাসওয়ার্ড</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(
-                          `Username: ${loginCreds.username} | Password: ${loginCreds.password}`
-                        );
-                        setCopiedCreds(true);
-                        setTimeout(() => setCopiedCreds(false), 2000);
-                      }}
-                      className="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-extrabold text-white flex items-center gap-1.5"
-                    >
-                      {copiedCreds ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>কপি হয়েছে</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>কপি করুন</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <h3 className="text-xl font-black text-white">
-                    অটো-জেনারেটেড অ্যাপ লগইন আইডি ও পাসওয়ার্ড
-                  </h3>
-                  <p className="text-xs sm:text-sm font-semibold text-white/80">
-                    কোম্পানির নিয়ম অনুযায়ী ইউজারনেম সর্বদা <strong className="text-amber-300">CHARU</strong> এবং পাসওয়ার্ড হবে কর্মীর নিজস্ব <strong className="text-amber-300">এমপ্লয়ি আইডি</strong>।
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div className="p-4 rounded-2xl bg-white/10 border border-white/15">
-                      <div className="text-xs font-bold text-white/70 uppercase">
-                        ইউজারনেম (কোম্পানি নাম)
-                      </div>
-                      <div className="text-2xl font-black text-amber-300 tracking-wider mt-1">
-                        {loginCreds.username}
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-white/10 border border-white/15">
-                      <div className="text-xs font-bold text-white/70 uppercase">
-                        পাসওয়ার্ড (এমপ্লয়ি আইডি)
-                      </div>
-                      <div className="text-2xl font-black text-emerald-300 tracking-wider mt-1">
-                        {loginCreds.password}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Role Tag Selector */}
-                <div className="pt-3 border-t border-white/15 space-y-2">
-                  <div className="text-xs font-extrabold text-white/85">
-                    সিস্টেম ইন্টারফেস অ্যাক্সেস ট্যাগ (এই কর্মী লগইন করলে কোন ভিউ দেখবে):
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { id: 'employee', label: 'এমপ্লয়ি / ওয়ার্কার ভিউ' },
-                        { id: 'officer', label: 'অফিসার / ইঞ্জিনিয়ার ভিউ' },
-                        { id: 'hod', label: 'ডিপার্টমেন্ট হেড (HOD)' },
-                        { id: 'admin', label: 'এইচআর অ্যাডমিন প্যানেল' },
-                      ] as Array<{ id: AccessTagType; label: string }>
-                    ).map(tag => (
-                      <button
-                        key={tag.id}
-                        type="button"
-                        onClick={() => setAccessTag(tag.id)}
-                        className={`px-3 py-2 rounded-xl text-xs font-extrabold border text-left transition ${
-                          accessTag === tag.id
-                            ? 'bg-[#EC1C24] text-white border-white shadow-sm'
-                            : 'bg-white/5 text-white/75 border-white/15 hover:bg-white/10'
-                        }`}
-                      >
-                        ✓ {tag.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right 7 Cols: Pro-Rata Leave Entitlement Calculator */}
-              <div className="lg:col-span-7 bg-white rounded-3xl p-6 border-2 border-[#E6DCD2] shadow-sm flex flex-col justify-between space-y-4">
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-black">
-                      <Calculator className="w-3.5 h-3.5" />
-                      <span>ধাপ ৩B • জয়েনিং ডেট অনুযায়ী আনুপাতিক ছুটি ক্যালকুলেটর</span>
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-[#FBF6F2] border border-[#D9CEC5] text-xs font-extrabold text-[#1E1314]">
-                      জয়েনিং মাস: {proRataLeave.joinMonthNameBn} {toBanglaNumber(proRataLeave.joinYear)} • অবশিষ্ট:{' '}
-                      <strong className="text-[#EC1C24]">
-                        {toBanglaNumber(proRataLeave.remainingMonths)} মাস
-                      </strong>
-                    </span>
-                  </div>
-
-                  <h3 className="text-lg sm:text-xl font-black text-[#1E1314]">
-                    বাৎসরিক ছুটি ১২ মাস দিয়ে ভাগ করে অবশিষ্ট মাসের আনুপাতিক হিসাব
-                  </h3>
-                  <p className="text-xs sm:text-sm font-bold text-[#5E4D4E] mt-0.5">
-                    সূত্র: <strong className="text-[#1E1314]">(বাৎসরিক কোটা ÷ ১২) × বছরের অবশিষ্ট মাস</strong> — নৈমিত্তিক (CL: ১০), অসুস্থতা (SL: ১৪), উৎসব (FL: ১৩), অর্জিত (EL: ১৬)
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-                    {(['CL', 'SL', 'FL', 'EL'] as const).map(code => {
-                      const item = proRataLeave.items[code];
-                      return (
-                        <div
-                          key={code}
-                          className="p-3.5 rounded-2xl bg-[#FBF6F2] border-2 border-[#E6DCD2] flex items-center justify-between gap-2"
-                        >
-                          <div>
-                            <div className="text-sm font-black text-[#1E1314]">{item.nameBn}</div>
-                            <div className="text-xs font-bold text-[#5E4D4E] mt-0.5">
-                              {item.formulaBn}
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <div className="text-lg font-black text-[#EC1C24]">
-                              {toBanglaNumber(item.roundedEntitlement)} দিন
-                            </div>
-                            <div className="text-[11px] font-bold text-[#5E4D4E]">
-                              বার্ষিক {toBanglaNumber(item.annualQuota)} দিন
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Final Submit Button */}
-                <div className="pt-3 border-t-2 border-[#F0E6DD] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="text-sm font-extrabold text-[#1E1314]">
-                    মোট প্রাপ্য ছুটি:{' '}
-                    <span className="text-lg font-black text-emerald-700">
-                      {toBanglaNumber(proRataLeave.totalRoundedEntitlement)} দিন
-                    </span>{' '}
-                    (বার্ষিক মোট ৫৩ দিনের মধ্যে)
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="px-7 py-4 rounded-2xl bg-[#EC1C24] hover:bg-[#C4141B] text-white text-base font-black shadow-lg flex items-center justify-center gap-2.5 transition cursor-pointer"
-                  >
-                    <UserPlus className="w-5 h-5" />
-                    <span>কর্মী অনবোর্ড ও ডাটাবেজে সেভ করুন</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </form>
-        </div>
+        <CharuCvOnboardingForm
+          employees={employees}
+          locale={locale}
+          onAddEmployee={onAddEmployee}
+          onAddLeaveBalance={onAddLeaveBalance}
+        />
       ) : (
         /* =====================================================================
-           TAB 2: MASTER EMPLOYEE DIRECTORY (সকল নিবন্ধিত কর্মীর তালিকা)
+            TAB 2: MASTER EMPLOYEE DIRECTORY
            ===================================================================== */
-        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-5">
+        <div className="bg-white rounded-3xl border-2 border-slate-200 p-6 shadow-sm space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-xl font-black text-[#1E1314]">
-                মাস্টার কর্মী ডাটাবেজ ডিরেক্টরি ({toBanglaNumber(filteredEmployees.length)} জন)
+              <h2 className="text-xl font-black text-slate-900">
+                {locale === 'bn'
+                  ? `মাস্টার কর্মী ডাটাবেজ ডিরেক্টরি (${toBanglaDigits(filteredEmployees.length)} জন)`
+                  : `Master Employee Directory (${filteredEmployees.length})`}
               </h2>
-              <p className="text-sm font-bold text-[#5E4D4E]">
-                নাম, আইডি, রেফারেন্স, রিপোর্টিং বস, বিভাগ ও ৬৪ জেলা অনুযায়ী কর্মীদের সম্পূর্ণ তালিকা
+              <p className="text-xs font-semibold text-slate-600">
+                {locale === 'bn'
+                  ? 'নাম, আইডি, সেকশন ও জেলা অনুযায়ী কারখানার সকল কর্মীর পূর্ণাঙ্গ তালিকা (এডিট বা ডিলিট করুন)'
+                  : 'All registered employees searchable by name, section, and district. Click Edit to modify.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#5E4D4E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="নাম বা আইডি দিয়ে খুঁজুন..."
-                  className="pl-9 pr-4 py-2.5 bg-[#FBF6F2] border-2 border-[#D9CEC5] rounded-xl text-sm font-bold text-[#1E1314] focus:outline-none focus:border-[#EC1C24]"
+                  placeholder={locale === 'bn' ? 'নাম বা আইডি দিয়ে খুঁজুন...' : 'Search name or ID...'}
+                  className="pl-9 pr-4 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
                 />
               </div>
 
+              {/* 18 Sections Filter */}
               <select
-                value={deptFilter}
-                onChange={e => setDeptFilter(e.target.value)}
-                className="px-3.5 py-2.5 bg-[#FBF6F2] border-2 border-[#D9CEC5] rounded-xl text-sm font-bold text-[#1E1314]"
+                value={sectionFilter}
+                onChange={e => setSectionFilter(e.target.value)}
+                className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
               >
-                <option value="all">সকল বিভাগ</option>
-                {departments.map(d => (
-                  <option key={d.id} value={d.id}>
-                    {d.nameBn}
+                <option value="all">সকল সেকশন (১৮টি)</option>
+                {CHARU_FACTORY_SECTIONS.map(s => (
+                  <option key={s.id} value={s.nameEn}>
+                    {s.nameEn} ({s.nameBn})
                   </option>
                 ))}
               </select>
 
+              {/* 64 District Filter */}
               <select
                 value={districtFilter}
                 onChange={e => setDistrictFilter(e.target.value)}
-                className="px-3.5 py-2.5 bg-[#FBF6F2] border-2 border-[#D9CEC5] rounded-xl text-sm font-bold text-[#1E1314]"
+                className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
               >
                 <option value="all">সকল জেলা (৬৪)</option>
                 {BANGLADESH_DISTRICTS.map(d => (
                   <option key={d.id} value={d.id}>
-                    {d.nameBn}
+                    {d.nameBn} ({d.nameEn})
                   </option>
                 ))}
               </select>
             </div>
           </div>
 
+          {/* Employee Grid Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredEmployees.map(emp => {
               const distObj = BANGLADESH_DISTRICTS.find(d => d.id === emp.homeDistrictId);
               return (
                 <div
                   key={emp.empId}
-                  className="p-4 rounded-2xl bg-[#FBF6F2] border-2 border-[#E6DCD2] hover:border-[#EC1C24] transition space-y-3"
+                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-red-600 transition space-y-3 shadow-xs relative group"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -1726,27 +459,46 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                         className="w-12 h-12 rounded-2xl object-cover border-2 border-white shadow-xs shrink-0"
                       />
                       <div className="min-w-0">
-                        <div className="text-base font-black text-[#1E1314] truncate">
-                          {emp.nameBn}
+                        <div className="text-sm font-black text-slate-900 truncate">
+                          {emp.nameBn || emp.nameEn}
                         </div>
-                        <div className="text-xs font-bold text-[#5E4D4E] truncate">
-                          {emp.employment.designationName} • {emp.employment.deptName}
+                        <div className="text-xs font-bold text-slate-600 truncate">
+                          {emp.employment?.designationName} • {emp.employment?.sectionName || emp.employment?.deptName}
                         </div>
                       </div>
                     </div>
+
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#1E1314] text-white text-xs font-black">
-                        #{toBanglaNumber(emp.empId)}
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-black">
+                        #{emp.empId}
                       </span>
+
+                      {/* EDIT BUTTON */}
+                      <button
+                        type="button"
+                        onClick={() => handleStartEdit(emp)}
+                        className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-900 transition shadow-xs"
+                        title={locale === 'bn' ? 'তথ্য এডিট করুন' : 'Edit Employee'}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+
+                      {/* DELETE BUTTON */}
                       {onDeleteEmployee && (
                         <button
                           type="button"
                           onClick={() => {
-                            if (window.confirm(locale === 'bn' ? `${emp.nameBn} (#${emp.empId}) কে ডিলিট করবেন?` : `Delete ${emp.nameEn} (#${emp.empId})?`)) {
+                            if (
+                              window.confirm(
+                                locale === 'bn'
+                                  ? `${emp.nameBn} (#${emp.empId}) কে ডিলিট করবেন?`
+                                  : `Delete ${emp.nameEn} (#${emp.empId})?`
+                              )
+                            ) {
                               onDeleteEmployee(emp.empId);
                             }
                           }}
-                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 transition"
+                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 hover:text-red-800 transition shadow-xs"
                           title={locale === 'bn' ? 'ডিলিট করুন' : 'Delete Employee'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1755,32 +507,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs font-bold bg-white p-3 rounded-xl border border-[#E6DCD2]">
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-bold bg-white p-2.5 rounded-xl border border-slate-200">
                     <div>
-                      <span className="text-[#5E4D4E] block">নিজ জেলা:</span>
-                      <span className="text-[#1E1314] font-extrabold">
+                      <span className="text-slate-500 block">নিজ জেলা:</span>
+                      <span className="text-slate-900 font-extrabold">
                         {distObj?.nameBn || emp.homeDistrictId}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#5E4D4E] block">লগইন পাসওয়ার্ড:</span>
-                      <span className="text-[#EC1C24] font-black">
-                        CHARU / {emp.empId}
+                      <span className="text-slate-500 block">ডিভাইস পিন:</span>
+                      <span className="text-red-700 font-black">
+                        {emp.deviceCode || emp.empId}
                       </span>
                     </div>
-                    {emp.reference && (
-                      <div className="col-span-2 pt-1 border-t border-[#F0E6DD]">
-                        <span className="text-[#5E4D4E]">রেফারেন্স: </span>
+
+                    {emp.reference && emp.reference.nameBn && (
+                      <div className="col-span-2 pt-1 border-t border-slate-100">
+                        <span className="text-slate-500">রেফারেন্স: </span>
                         <span className="text-emerald-800 font-extrabold">
-                          {emp.reference.nameBn} (#{toBanglaNumber(emp.reference.empId)})
+                          {emp.reference.nameBn} ({emp.reference.empId})
                         </span>
                       </div>
                     )}
-                    {emp.approvalChain && (
-                      <div className="col-span-2 pt-1 border-t border-[#F0E6DD]">
-                        <span className="text-[#5E4D4E]">রিপোর্টিং বস: </span>
-                        <span className="text-blue-900 font-extrabold">
-                          {emp.approvalChain.reportingBossName}
+
+                    {emp.proRataLeaves && (
+                      <div className="col-span-2 pt-1 border-t border-slate-100 text-[10px] text-slate-600 flex items-center justify-between">
+                        <span>ছুটি বরাদ্দ:</span>
+                        <span className="font-bold text-slate-800">
+                          CL: {emp.proRataLeaves.CL} | EL: {emp.proRataLeaves.EL} | SL: {emp.proRataLeaves.SL} | FL: {emp.proRataLeaves.FL}
                         </span>
                       </div>
                     )}
@@ -1788,6 +542,351 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* =======================================================================
+          MODAL: EDIT EMPLOYEE MODAL (হালনাগাদ ও এডিট উইন্ডো)
+         ======================================================================= */}
+      {editingEmp && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-3xl rounded-3xl p-6 sm:p-8 shadow-2xl relative my-8 max-h-[90vh] overflow-y-auto border-2 border-slate-300">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-black">
+                  <Pencil className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">
+                    {locale === 'bn' ? 'কর্মী তথ্য এডিট / হালনাগাদ করুন' : 'Edit Employee Information'}
+                  </h3>
+                  <div className="text-xs font-bold text-slate-500">
+                    আইডি: <span className="text-red-700 font-black">#{editingEmp.empId}</span> | নাম: {editingEmp.nameBn || editingEmp.nameEn}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditingEmp(null)}
+                className="p-2 text-slate-400 hover:text-slate-800 rounded-xl hover:bg-slate-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleSaveEdit} className="space-y-5 pt-4 text-xs font-bold">
+              {/* Photo Box & Basic Info */}
+              <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <div className="relative group shrink-0">
+                  <img
+                    src={editPhotoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'}
+                    alt="Employee"
+                    className="w-20 h-24 object-cover rounded-xl border-2 border-slate-300 shadow-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => editPhotoInputRef.current?.click()}
+                    className="absolute inset-0 bg-black/50 text-white rounded-xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1 text-[10px] font-black"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>ছবি পরিবর্তন</span>
+                  </button>
+                  <input
+                    ref={editPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleEditPhotoSelect}
+                    className="hidden"
+                  />
+                </div>
+
+                <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                  <div>
+                    <label className="text-slate-700 block mb-1">১। শ্রমিকের নাম (বাংলা):</label>
+                    <input
+                      type="text"
+                      required
+                      value={editNameBn}
+                      onChange={e => setEditNameBn(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-700 block mb-1">Name (English):</label>
+                    <input
+                      type="text"
+                      value={editNameEn}
+                      onChange={e => setEditNameEn(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-700 block mb-1">২। পিতার নামঃ</label>
+                    <input
+                      type="text"
+                      value={editFatherName}
+                      onChange={e => setEditFatherName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-700 block mb-1">৩। মাতার নামঃ</label>
+                    <input
+                      type="text"
+                      value={editMotherName}
+                      onChange={e => setEditMotherName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Personal & Contact Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-slate-700 block mb-1">মোবাইল নংঃ</label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={e => setEditPhone(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-slate-900 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">জন্ম তারিখঃ</label>
+                  <input
+                    type="date"
+                    value={editDob}
+                    onChange={e => setEditDob(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">রক্তের গ্রুপঃ</label>
+                  <select
+                    value={editBloodGroup}
+                    onChange={e => setEditBloodGroup(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-red-700 bg-white"
+                  >
+                    <option value="A+">A+</option>
+                    <option value="A-">A-</option>
+                    <option value="B+">B+</option>
+                    <option value="B-">B-</option>
+                    <option value="O+">O+</option>
+                    <option value="O-">O-</option>
+                    <option value="AB+">AB+</option>
+                    <option value="AB-">AB-</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">জাতীয় পরিচয়পত্র (NID):</label>
+                  <input
+                    type="text"
+                    value={editNid}
+                    onChange={e => setEditNid(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">শিক্ষাগত যোগ্যতাঃ</label>
+                  <input
+                    type="text"
+                    value={editEducation}
+                    onChange={e => setEditEducation(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">অভিজ্ঞতাঃ</label>
+                  <input
+                    type="text"
+                    value={editExperience}
+                    onChange={e => setEditExperience(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Address Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
+                <div>
+                  <label className="text-slate-700 block mb-1">নিজ জেলা (৬৪ জেলা):</label>
+                  <select
+                    value={editDistrictId}
+                    onChange={e => setEditDistrictId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  >
+                    {BANGLADESH_DISTRICTS.map(d => (
+                      <option key={d.id} value={d.id}>
+                        {d.nameBn} ({d.nameEn})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">স্থায়ী ঠিকানা (গ্রাম/উপজেলা):</label>
+                  <input
+                    type="text"
+                    value={editPermDetails}
+                    onChange={e => setEditPermDetails(e.target.value)}
+                    placeholder="গ্রাম, ডাকঘর, উপজেলা"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-700 block mb-1">বর্তমান ঠিকানাঃ</label>
+                  <input
+                    type="text"
+                    value={editPresentDetails}
+                    onChange={e => setEditPresentDetails(e.target.value)}
+                    placeholder="বর্তমান বাসস্থানের ঠিকানা"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Official Office Details with 18 Sections Autocomplete */}
+              <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-300 space-y-3">
+                <div className="text-xs font-black text-amber-950 uppercase tracking-wider flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-amber-700" />
+                  <span>অফিসিয়াল পদায়ন ও সেকশন (Official Employment)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-slate-700 block mb-1">পদবী ঃ</label>
+                    <input
+                      type="text"
+                      value={editDesignation}
+                      onChange={e => setEditDesignation(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold text-slate-900 bg-white"
+                    />
+                  </div>
+
+                  {/* Section with Autocomplete */}
+                  <div className="relative">
+                    <label className="text-slate-700 block mb-1">সেকশন (১৮টি) ঃ</label>
+                    <input
+                      type="text"
+                      value={editSectionSearch}
+                      onFocus={() => setIsEditSectionOpen(true)}
+                      onChange={e => {
+                        setEditSectionSearch(e.target.value);
+                        setIsEditSectionOpen(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-amber-400 font-black text-slate-900 bg-white"
+                    />
+
+                    {isEditSectionOpen && (
+                      <div className="absolute z-50 left-0 right-0 mt-1 bg-white rounded-xl border-2 border-slate-300 shadow-xl max-h-48 overflow-y-auto divide-y divide-slate-100 p-1">
+                        {editFilteredSections.map(s => (
+                          <div
+                            key={s.id}
+                            onClick={() => {
+                              setEditSection(s.nameEn);
+                              setEditSectionSearch(s.nameEn);
+                              setIsEditSectionOpen(false);
+                            }}
+                            className="px-2.5 py-1.5 hover:bg-amber-100 cursor-pointer text-xs font-bold text-slate-800 rounded-lg flex items-center justify-between"
+                          >
+                            <span>{s.nameEn} ({s.nameBn})</span>
+                            {editSection === s.nameEn && <Check className="w-3.5 h-3.5 text-red-600" />}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-slate-700 block mb-1">মাসিক বেতন (৳) ঃ</label>
+                    <input
+                      type="number"
+                      value={editSalary}
+                      onChange={e => setEditSalary(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-slate-900 bg-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-slate-700 block mb-1">ডিভাইস পিন (মেশিন) ঃ</label>
+                    <input
+                      type="text"
+                      value={editDeviceCode}
+                      onChange={e => setEditDeviceCode(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-red-700 bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 Leave Quotas (CL, EL, SL, FL) */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <div className="text-xs font-black text-slate-900 mb-2">
+                  ছুটি বরাদ্দ কোটা (Leave Allocation):
+                </div>
+                <div className="grid grid-cols-4 gap-3 text-center">
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] font-black text-emerald-800 block">CL (নৈমিত্তিক)</span>
+                    <input
+                      type="number"
+                      value={editLeaveCL}
+                      onChange={e => setEditLeaveCL(parseInt(e.target.value) || 0)}
+                      className="w-full text-center font-black text-sm py-1 border-b border-slate-300 mt-1"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] font-black text-blue-800 block">EL (অর্জিত)</span>
+                    <input
+                      type="number"
+                      value={editLeaveEL}
+                      onChange={e => setEditLeaveEL(parseInt(e.target.value) || 0)}
+                      className="w-full text-center font-black text-sm py-1 border-b border-slate-300 mt-1"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] font-black text-amber-800 block">SL (চিকিৎসা)</span>
+                    <input
+                      type="number"
+                      value={editLeaveSL}
+                      onChange={e => setEditLeaveSL(parseInt(e.target.value) || 0)}
+                      className="w-full text-center font-black text-sm py-1 border-b border-slate-300 mt-1"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] font-black text-purple-800 block">FL (উৎসব)</span>
+                    <input
+                      type="number"
+                      value={editLeaveFL}
+                      onChange={e => setEditLeaveFL(parseInt(e.target.value) || 0)}
+                      className="w-full text-center font-black text-sm py-1 border-b border-slate-300 mt-1"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingEmp(null)}
+                  className="px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-black transition"
+                >
+                  বাতিল (Cancel)
+                </button>
+
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 transition shadow-lg"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>হালনাগাদ সংরক্ষণ করুন (Save & Update)</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -56,6 +56,7 @@ import {
   UserSession,
 } from './types';
 
+
 import { supabase } from './lib/supabase';
 import {
   fetchUserProfile,
@@ -230,15 +231,15 @@ export default function App() {
         fetchRolePermissions(),
         fetchMasterOrgData(),
       ]);
-      setEmployees(emps);
-      setAttendanceLogs(att);
-      setAdjustments(adjs);
-      setLeaveRequests(leaves);
-      setLeaveBalances(bals);
-      setOvertimeRecords(ots);
-      setNotices(nts);
-      setNotifications(notifs);
-      setAuditLogs(auds);
+      setEmployees(emps || []);
+      setAttendanceLogs(att || []);
+      setAdjustments(adjs || []);
+      setLeaveRequests(leaves || []);
+      setLeaveBalances(bals || {});
+      setOvertimeRecords(ots || []);
+      setNotices(nts || []);
+      setNotifications(notifs || []);
+      setAuditLogs(auds || []);
       setRolePermissions(perms);
       setShifts(master.shifts);
       setHolidays(master.holidays);
@@ -329,9 +330,10 @@ export default function App() {
 
   const t = TRANSLATIONS[locale];
 
-  // Helper check for current user today status
+  // Helper check for current user today status (Bangladesh UTC+6)
+  const bdTodayKey = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const currentUserTodayLog = attendanceLogs.find(
-    l => l.empId === currentUser.empId && l.dateKey === '2026-10-30'
+    l => l.empId === currentUser.empId && l.dateKey === bdTodayKey
   );
   const isTodayLate = currentUserTodayLog ? currentUserTodayLog.isLate && !currentUserTodayLog.adjusted : false;
   const lateMinutes = currentUserTodayLog ? currentUserTodayLog.lateMinutes : 0;
@@ -1521,6 +1523,10 @@ export default function App() {
                 onAddEmployee={newEmp => {
                   setEmployees(prev => [newEmp, ...prev]);
                   upsertEmployee(newEmp).catch(console.error);
+                }}
+                onUpdateEmployee={updatedEmp => {
+                  setEmployees(prev => prev.map(e => (e.empId === updatedEmp.empId ? updatedEmp : e)));
+                  upsertEmployee(updatedEmp).catch(console.error);
                 }}
                 onDeleteEmployee={empId => {
                   setEmployees(prev => prev.filter(e => e.empId !== empId));

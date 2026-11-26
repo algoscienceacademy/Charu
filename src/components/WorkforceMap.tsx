@@ -149,15 +149,19 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
   const isHR = ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentRole);
 
   // Helper to get an employee's district ID based on addressType
-  const getEmpDistrictId = (emp: Employee) =>
-    addressType === 'permanent'
-      ? emp.address.permanent.districtId
-      : emp.address.present.districtId;
+  const getEmpDistrictId = (emp: Employee | undefined | null) => {
+    if (!emp) return 'habiganj';
+    if (addressType === 'permanent') {
+      return emp.address?.permanent?.districtId || emp.homeDistrictId || 'habiganj';
+    }
+    return emp.address?.present?.districtId || emp.homeDistrictId || 'habiganj';
+  };
 
   // Helper to check if an employee matches the selected Designation filter
-  const matchesDesignationFilter = (emp: Employee, desigFilter: DesignationCategory) => {
+  const matchesDesignationFilter = (emp: Employee | undefined | null, desigFilter: DesignationCategory) => {
+    if (!emp) return false;
     if (desigFilter === 'all') return true;
-    const desigId = emp.employment.designationId;
+    const desigId = emp.employment?.designationId || '';
     if (desigFilter === 'hod') {
       return getDesignationRoleGroup(desigId) === 'hod';
     }
@@ -175,7 +179,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
     if (isEmptyMapPreview) return [];
     return employees.filter(emp => {
       if (emp.status !== 'active') return false;
-      if (selectedSection !== 'all' && emp.employment.deptId !== selectedSection) return false;
+      const dept = emp.employment?.deptId || emp.employment?.sectionId;
+      if (selectedSection !== 'all' && dept !== selectedSection) return false;
       if (!matchesDesignationFilter(emp, selectedDesignation)) return false;
       return true;
     });
@@ -186,7 +191,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
     if (isEmptyMapPreview) return [];
     return employees.filter(emp => {
       if (emp.status !== 'active') return false;
-      if (selectedSection !== 'all' && emp.employment.deptId !== selectedSection) return false;
+      const dept = emp.employment?.deptId || emp.employment?.sectionId;
+      if (selectedSection !== 'all' && dept !== selectedSection) return false;
       return true;
     });
   }, [employees, selectedSection, isEmptyMapPreview]);
@@ -213,13 +219,15 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
     const exactCounts: Record<string, number> = {};
 
     sectionAndDistrictEmployees.forEach(emp => {
-      const grp = getDesignationRoleGroup(emp.employment.designationId);
+      const dId = emp.employment?.designationId || '';
+      const grp = getDesignationRoleGroup(dId);
       if (grp === 'hod') hodCount++;
       else if (grp === 'supervisor') supervisorCount++;
       else employeeCount++;
 
-      const dId = emp.employment.designationId;
-      exactCounts[dId] = (exactCounts[dId] || 0) + 1;
+      if (dId) {
+        exactCounts[dId] = (exactCounts[dId] || 0) + 1;
+      }
     });
 
     return {
@@ -238,12 +246,12 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
       if (employeeSearchQuery.trim()) {
         const q = employeeSearchQuery.toLowerCase().trim();
         const match =
-          emp.nameEn.toLowerCase().includes(q) ||
-          emp.nameBn.includes(q) ||
-          emp.empId.toLowerCase().includes(q) ||
-          emp.employment.designationName.toLowerCase().includes(q) ||
-          emp.employment.deptName.toLowerCase().includes(q) ||
-          (emp.address.permanent.upazila && emp.address.permanent.upazila.toLowerCase().includes(q));
+          (emp.nameEn && emp.nameEn.toLowerCase().includes(q)) ||
+          (emp.nameBn && emp.nameBn.includes(q)) ||
+          (emp.empId && emp.empId.toLowerCase().includes(q)) ||
+          (emp.employment?.designationName && emp.employment.designationName.toLowerCase().includes(q)) ||
+          (emp.employment?.deptName && emp.employment.deptName.toLowerCase().includes(q)) ||
+          (emp.address?.permanent?.upazila && emp.address.permanent.upazila.toLowerCase().includes(q));
         if (!match) return false;
       }
       return true;
@@ -1418,7 +1426,9 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                   const distObj = BANGLADESH_DISTRICTS.find(d => d.id === empDistId);
                   const roleGrp = getDesignationRoleGroup(emp.employment.designationId);
                   const addrDetails =
-                    addressType === 'permanent' ? emp.address.permanent : emp.address.present;
+                    addressType === 'permanent'
+                      ? emp.address?.permanent || { upazila: '', details: distObj?.nameBn || '' }
+                      : emp.address?.present || { upazila: '', details: distObj?.nameBn || '' };
 
                   return (
                     <div
@@ -1455,19 +1465,19 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                             >
                               {roleGrp === 'hod'
                                 ? locale === 'bn'
-                                  ? `বিভাগীয় প্রধান (${emp.employment.designationName})`
-                                  : emp.employment.designationName
+                                  ? `বিভাগীয় প্রধান (${emp.employment?.designationName || 'HOD'})`
+                                  : emp.employment?.designationName || 'HOD'
                                 : roleGrp === 'supervisor'
                                 ? locale === 'bn'
-                                  ? `সুপারভাইজার (${emp.employment.designationName})`
-                                  : emp.employment.designationName
+                                  ? `সুপারভাইজার (${emp.employment?.designationName || 'Supervisor'})`
+                                  : emp.employment?.designationName || 'Supervisor'
                                 : locale === 'bn'
-                                ? `এমপ্লয়ি (${emp.employment.designationName})`
-                                : emp.employment.designationName}
+                                ? `এমপ্লয়ি (${emp.employment?.designationName || 'Worker'})`
+                                : emp.employment?.designationName || 'Worker'}
                             </span>
 
                             <span className="text-[10px] font-semibold text-[#2A1A1B] bg-white border border-[#EDE4DC] px-2 py-0.5 rounded-md">
-                              {emp.employment.deptName} · {emp.employment.sectionName}
+                              {emp.employment?.deptName || 'Charu'} · {emp.employment?.sectionName || 'Floor'}
                             </span>
                           </div>
 

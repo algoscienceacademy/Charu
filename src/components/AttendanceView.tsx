@@ -60,25 +60,50 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const showTeamGrid = canViewTeam !== undefined ? canViewTeam : isManager;
   const showBiometricLogs = canViewBiometricLogs !== undefined ? canViewBiometricLogs : isManager;
 
-  const [subTab, setSubTab] = useState<'myLog' | 'teamGrid' | 'liveMonitor' | 'manualEntry' | 'biometricLogs'>('myLog');
+  const getBdToday = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const bdToday = getBdToday();
+
+  const [subTab, setSubTab] = useState<'myLog' | 'teamGrid' | 'liveMonitor' | 'manualEntry' | 'biometricLogs'>(
+    isManager ? 'teamGrid' : 'myLog'
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(bdToday.slice(0, 7)); // YYYY-MM
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [viewEmpId, setViewEmpId] = useState<string>('all');
   const [selectedDayDetail, setSelectedDayDetail] = useState<AttendanceRecord | null>(null);
 
   // Manual entry form state
-  const [manualEmpId, setManualEmpId] = useState<string>('20045');
-  const [manualDate, setManualDate] = useState<string>('2026-10-30');
+  const [manualEmpId, setManualEmpId] = useState<string>(employees[0]?.empId || currentEmpId || '');
+  const [manualDate, setManualDate] = useState<string>(bdToday);
   const [manualIn, setManualIn] = useState<string>('08:00');
   const [manualOut, setManualOut] = useState<string>('17:00');
   const [manualReason, setManualReason] = useState<string>('');
 
-  // Filter logs for personal log
-  const myLogs = attendanceLogs
-    .filter(l => l.empId === currentEmpId)
+  const shiftMonth = (delta: number) => {
+    const [y, m] = selectedMonth.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+    setSelectedMonth(d.toISOString().slice(0, 7));
+  };
+
+  const formatMonthLabel = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    const bnMonths = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
+    const enMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const idx = Math.max(0, Math.min(11, (m || 1) - 1));
+    return locale === 'bn' ? `${bnMonths[idx]} ${toBanglaDigits(y)}` : `${enMonths[idx]} ${y}`;
+  };
+
+  // Filter logs for personal log (for Admin/HR if personal logs are empty, show all monthly ZKTeco logs)
+  const personalMonthLogs = attendanceLogs
+    .filter(l => (viewEmpId === 'all' ? true : l.empId === viewEmpId) && l.month === selectedMonth)
     .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  const allMonthLogs = attendanceLogs
+    .filter(l => l.month === selectedMonth)
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  const myLogs = personalMonthLogs.length > 0 ? personalMonthLogs : allMonthLogs;
 
   // Today log
-  const todayRecord = myLogs.find(l => l.dateKey === '2026-10-30') || myLogs[0];
+  const todayRecord = myLogs.find(l => l.dateKey === bdToday) || myLogs[0];
 
   const filteredEmployees = employees.filter(emp => {
     if (selectedDept !== 'all' && emp.employment.deptId !== selectedDept) return false;
@@ -93,16 +118,26 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return true;
   });
 
-  // Dates for the monthly grid (Oct 24 to Oct 30)
-  const gridDates = [
-    { date: '2026-10-24', label: '24', day: 'Sat' },
-    { date: '2026-10-25', label: '25', day: 'Sun' },
-    { date: '2026-10-26', label: '26', day: 'Mon' },
-    { date: '2026-10-27', label: '27', day: 'Tue' },
-    { date: '2026-10-28', label: '28', day: 'Wed' },
-    { date: '2026-10-29', label: '29', day: 'Thu' },
-    { date: '2026-10-30', label: '30', day: 'Fri', isToday: true },
-  ];
+  // Dynamic 7-day window for selectedMonth
+  const gridDates = (() => {
+    const [y, m] = selectedMonth.split('-').map(Number);
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const endDay = selectedMonth === bdToday.slice(0, 7) ? Number(bdToday.slice(8, 10)) : daysInMonth;
+    const startDay = Math.max(1, endDay - 6);
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const list: Array<{ date: string; label: string; day: string; isToday?: boolean }> = [];
+    for (let d = startDay; d <= endDay; d++) {
+      const dateStr = `${selectedMonth}-${String(d).padStart(2, '0')}`;
+      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+      list.push({
+        date: dateStr,
+        label: String(d),
+        day: dayNames[dow],
+        isToday: dateStr === bdToday,
+      });
+    }
+    return list;
+  })();
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,15 +237,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           )}
         </div>
 
-        {/* Month Navigator */}
-        <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#EDE4DC] text-xs font-semibold text-[#2A1A1B]">
-          <button className="p-1 hover:bg-gray-100 rounded-lg">
-            <ChevronLeft className="w-4 h-4 text-[#8C7B7C]" />
-          </button>
-          <span>{locale === 'bn' ? 'অক্টোবর ২০২৬' : 'October 2026'}</span>
-          <button className="p-1 hover:bg-gray-100 rounded-lg">
-            <ChevronRight className="w-4 h-4 text-[#8C7B7C]" />
-          </button>
+        {/* Employee Selector (for Admins/Managers) & Month Navigator */}
+        <div className="flex items-center gap-2 flex-wrap">
+          {isManager && subTab === 'myLog' && (
+            <select
+              value={viewEmpId}
+              onChange={e => setViewEmpId(e.target.value)}
+              className="bg-white px-3 py-1.5 rounded-xl border border-[#EDE4DC] text-xs font-bold text-[#2A1A1B] shadow-xs"
+            >
+              <option value="all">
+                {locale === 'bn' ? 'সকল কর্মীর হাজিরা লগ (All Logs)' : 'All Employees Logs'}
+              </option>
+              {employees.map(e => (
+                <option key={e.empId} value={e.empId}>
+                  #{e.empId} — {e.nameBn || e.nameEn} ({e.employment.sectionName || e.employment.deptName})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#EDE4DC] text-xs font-semibold text-[#2A1A1B]">
+            <button type="button" onClick={() => shiftMonth(-1)} className="p-1 hover:bg-gray-100 rounded-lg">
+              <ChevronLeft className="w-4 h-4 text-[#8C7B7C]" />
+            </button>
+            <span>{formatMonthLabel(selectedMonth)}</span>
+            <button type="button" onClick={() => shiftMonth(1)} className="p-1 hover:bg-gray-100 rounded-lg">
+              <ChevronRight className="w-4 h-4 text-[#8C7B7C]" />
+            </button>
+          </div>
         </div>
       </div>
 

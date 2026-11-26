@@ -113,10 +113,14 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
   const [showTerminalModal, setShowTerminalModal] = useState(false);
   const [selectedLogForDetail, setSelectedLogForDetail] = useState<RawBiometricLog | null>(null);
 
+  const bdToday = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const bd7d = new Date(Date.now() + 6 * 60 * 60 * 1000 - 6 * 86400000).toISOString().slice(0, 10);
+  const bd14d = new Date(Date.now() + 6 * 60 * 60 * 1000 - 13 * 86400000).toISOString().slice(0, 10);
+
   // Filter States
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<'all' | '14d' | '7d' | 'today' | 'custom'>('all');
-  const [customDate, setCustomDate] = useState('2026-10-30');
+  const [customDate, setCustomDate] = useState(bdToday);
   const [deviceFilter, setDeviceFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [modeFilter, setModeFilter] = useState<string>('all');
@@ -146,11 +150,11 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
     return logs.filter(item => {
       // Date filter
       if (dateFilter === 'today') {
-        if (item.dateKey !== '2026-10-30') return false;
+        if (item.dateKey !== bdToday) return false;
       } else if (dateFilter === '7d') {
-        if (item.dateKey < '2026-10-24') return false;
+        if (item.dateKey < bd7d) return false;
       } else if (dateFilter === '14d') {
-        if (item.dateKey < '2026-10-17') return false;
+        if (item.dateKey < bd14d) return false;
       } else if (dateFilter === 'custom') {
         if (item.dateKey !== customDate) return false;
       }
