@@ -78,14 +78,14 @@ export async function updateUserProfileRole(
 async function safeParseJson(res: Response): Promise<any> {
   const text = await res.text();
   if (!text || !text.trim()) {
-    return { ok: false, error: `Empty response from server (HTTP ${res.status}). Please restart npm run dev.` };
+    return { ok: false, error: `Empty response from server (HTTP ${res.status}).` };
   }
   try {
     return JSON.parse(text);
   } catch {
     return {
       ok: false,
-      error: `Server returned non-JSON (HTTP ${res.status}). Please restart npm run dev so the backend loads the latest routes.`,
+      error: `Server returned non-JSON (HTTP ${res.status}). Please check the backend API deployment.`,
     };
   }
 }
@@ -172,7 +172,7 @@ export async function deleteAuthUserViaServer(userId: string): Promise<{ ok: boo
   });
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
-    return { ok: false, error: 'Please restart npm run dev so the backend server loads the latest routes.' };
+    return { ok: false, error: `Server returned non-JSON (HTTP ${res.status}). Backend API route unavailable.` };
   }
   return res.json();
 }

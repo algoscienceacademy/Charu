@@ -171,13 +171,13 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
       });
       const text = await res.text();
       if (!text || !text.trim()) {
-        throw new Error('Empty response from server. Please restart npm run dev in your terminal.');
+        throw new Error(`Empty response from server (HTTP ${res.status}).`);
       }
       let data: any;
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error('Backend route not loaded yet. Please restart npm run dev in your terminal.');
+        throw new Error(`Backend route returned non-JSON (HTTP ${res.status}). Please check API deployment.`);
       }
       if (!data.ok) throw new Error(data.error || 'Failed to save SMTP');
       setSmtpConfigured(Boolean(data.configured));
