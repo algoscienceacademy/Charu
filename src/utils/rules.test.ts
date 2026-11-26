@@ -771,16 +771,24 @@ test('ZKTeco ADMS Protocol: Hardware Config, Subnet Mismatch Detection, ATTLOG P
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.deviceId, 1);
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.tcpPort, 4370);
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.serverMode, 'ADMS');
-  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerAddress, '192.168.1.201');
-  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerPort, 8580);
+  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerAddress, 'charuhr.vercel.app');
+  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerPort, 443);
 
-  // 2. Subnet mismatch diagnostic detects 192.168.3.205 vs 192.168.1.201
-  const diag = analyzeZktecoNetworkReadiness(DEFAULT_USER_ZKTECO_CONFIG);
-  assert.equal(diag.hasSubnetMismatch, true);
-  assert.equal(diag.deviceSubnetPrefix, '192.168.3.x');
-  assert.equal(diag.configuredServerSubnetPrefix, '192.168.1.x');
-  assert.equal(diag.hasInternetDns, true);
-  assert.equal(diag.supportsAdmsCloudPush, true);
+  // 2. Subnet mismatch diagnostic: cloud domain has no subnet mismatch
+  const diagCloud = analyzeZktecoNetworkReadiness(DEFAULT_USER_ZKTECO_CONFIG);
+  assert.equal(diagCloud.hasSubnetMismatch, false);
+  assert.equal(diagCloud.hasInternetDns, true);
+  assert.equal(diagCloud.supportsAdmsCloudPush, true);
+
+  // Subnet mismatch detected when pointing to cross-subnet local IP 192.168.1.201
+  const diagMismatch = analyzeZktecoNetworkReadiness({
+    ...DEFAULT_USER_ZKTECO_CONFIG,
+    currentCloudServerAddress: '192.168.1.201',
+    currentCloudServerPort: 8580,
+  });
+  assert.equal(diagMismatch.hasSubnetMismatch, true);
+  assert.equal(diagMismatch.deviceSubnetPrefix, '192.168.3.x');
+  assert.equal(diagMismatch.configuredServerSubnetPrefix, '192.168.1.x');
 
   // 3. Parse real ZKTeco ADMS tab-separated ATTLOG lines
   const rawAdmsBody = [

@@ -214,7 +214,7 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
 
   const detectedDomain =
     statusData?.cloudConnection?.domain ||
-    (typeof window !== 'undefined' ? window.location.host : 'ais-pre-7hrrgzbejnv6nj6iw44pfk-433233810347.asia-east1.run.app');
+    (typeof window !== 'undefined' ? window.location.host : 'charuhr.vercel.app');
   const admsEndpoint =
     statusData?.cloudConnection?.admsEndpoint || `https://${detectedDomain}/iclock/cdata`;
   const diagnosis = statusData?.diagnosis || analyzeZktecoNetworkReadiness(formConfig);
@@ -416,10 +416,10 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
                   gateway: '192.168.3.1',
                   dns: '8.8.8.8',
                   tcpPort: 4370,
-                  httpsEnabled: false,
+                  httpsEnabled: true,
                   serverMode: 'ADMS',
-                  cloudServerAddress: '192.168.1.201',
-                  cloudServerPort: 8580,
+                  cloudServerAddress: 'charuhr.vercel.app',
+                  cloudServerPort: 443,
                   protocol: 'T&A PUSH',
                   status: 'standby',
                   lastHeartbeatAt: null,
@@ -596,18 +596,13 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
                 <div className="text-xs font-bold text-[#5E4D4E]">
                   ৪. Cloud Server Settings → Server Port
                 </div>
-                <div className="text-base font-black text-[#EC1C24] mt-0.5">
-                  443 <span className="text-xs font-bold text-[#5E4D4E]">(আগে 8580 ছিল, HTTPS এর জন্য 443 দিন)</span>
+                <div className="text-sm font-black text-[#EC1C24] mt-0.5">
+                  HTTPS Port 443 <span className="text-xs font-bold text-emerald-700">(ডোমেইন ও HTTPS: ON থাকলে মেশিন স্বয়ংক্রিয়ভাবে ৪৪৩ পোর্ট নেয়, আলাদা লিখতে হয় না)</span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleCopy('port', '443')}
-                className="px-3 py-1.5 rounded-xl bg-white border border-[#D9CEC5] text-[#1E1314] text-xs font-extrabold flex items-center gap-1"
-              >
-                {copiedKey === 'port' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>443</span>
-              </button>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                Auto 443
+              </span>
             </div>
 
             <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 text-xs font-mono break-all flex items-center justify-between gap-2">

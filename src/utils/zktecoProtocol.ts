@@ -78,13 +78,13 @@ export const DEFAULT_USER_ZKTECO_CONFIG: ZktecoDeviceConfig = {
   gateway: '192.168.3.1',
   dns: '8.8.8.8',
   tcpPort: 4370,
-  httpsEnabled: false,
+  httpsEnabled: true,
   serialPort: 'No Using',
   baudrate: 115200,
   serverMode: 'ADMS',
-  enableDomainName: false,
-  currentCloudServerAddress: '192.168.1.201',
-  currentCloudServerPort: 8580,
+  enableDomainName: true,
+  currentCloudServerAddress: 'charuhr.vercel.app',
+  currentCloudServerPort: 443,
   timezoneOffsetHours: 6, // Asia/Dhaka (UTC+6)
 };
 
