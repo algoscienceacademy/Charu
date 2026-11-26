@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "rewrites": [
+    { "source": "/iclock/:path*", "destination": "/api/iclock/:path*" },
+    { "source": "/api/zkteco/bridge-script", "destination": "/api/zkteco/bridge-script" },
+    { "source": "/((?!api/|iclock/|assets/|favicon.ico).*)", "destination": "/index.html" }
+  ]
+}
