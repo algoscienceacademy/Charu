@@ -62,12 +62,27 @@ export async function fetchUserProfile(userId: string): Promise<UserSession | nu
   return session;
 }
 
+const PAGE_SIZE = 1000;
+
+async function fetchAllPaginated(table: string, orderCol?: string, ascending = true): Promise<any[]> {
+  const allRows: any[] = [];
+  let from = 0;
+  while (true) {
+    let query = supabase.from(table).select('*').range(from, from + PAGE_SIZE - 1);
+    if (orderCol) {
+      query = query.order(orderCol, { ascending });
+    }
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return allRows;
+}
+
 export async function fetchAllProfiles(): Promise<UserSession[]> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .order('created_at', { ascending: true });
-  if (error || !data) return [];
+  const data = await fetchAllPaginated('profiles', 'created_at', true);
   return data.map(mapProfileRowToUserSession);
 }
 
@@ -302,11 +317,8 @@ export async function fetchMasterOrgData(): Promise<{
 // EMPLOYEES
 // ============================================================================
 export async function fetchEmployees(): Promise<Employee[]> {
-  const { data, error } = await supabase
-    .from('employees')
-    .select('*')
-    .order('emp_id', { ascending: true });
-  if (error || !data) return [];
+  const data = await fetchAllPaginated('employees', 'emp_id', true);
+  if (!data || data.length === 0) return [];
   return data.map((row: any) => {
     const rawData = row.data || {};
     const districtId = row.home_district_id || rawData.homeDistrictId || 'habiganj';
@@ -463,12 +475,46 @@ function toAttendanceDbRow(a: AttendanceRecord) {
   };
 }
 
+export async function upsertEmployeesBatch(emps: Employee[]) {
+  const uniqueMap = new Map<string, Employee>();
+  for (const emp of emps) {
+    const id = String(emp.empId || '').trim();
+    if (id && !uniqueMap.has(id)) {
+      uniqueMap.set(id, { ...emp, empId: id });
+    }
+  }
+  const uniqueList = Array.from(uniqueMap.values());
+  const now = new Date().toISOString();
+  const CHUNK_SIZE = 200;
+
+  for (let i = 0; i < uniqueList.length; i += CHUNK_SIZE) {
+    const chunk = uniqueList.slice(i, i + CHUNK_SIZE).map(emp => ({
+      emp_id: emp.empId,
+      device_code: emp.deviceCode,
+      name_en: emp.nameEn,
+      name_bn: emp.nameBn,
+      photo_url: emp.photoUrl,
+      gender: emp.gender,
+      dob: emp.dob,
+      phone: emp.phone,
+      work_email: emp.workEmail,
+      home_district_id: emp.homeDistrictId,
+      dept_id: emp.employment.deptId,
+      section_id: emp.employment.sectionId,
+      designation_id: emp.employment.designationId,
+      status: emp.status,
+      access_tag: emp.accessTag || 'employee',
+      is_active: emp.isActive,
+      data: emp,
+      updated_at: now,
+    }));
+    const { error } = await supabase.from('employees').upsert(chunk, { onConflict: 'emp_id' });
+    if (error) throw error;
+  }
+}
+
 export async function fetchAttendanceLogs(): Promise<AttendanceRecord[]> {
-  const { data, error } = await supabase
-    .from('attendance_logs')
-    .select('*')
-    .order('date_key', { ascending: false });
-  if (error || !data) return [];
+  const data = await fetchAllPaginated('attendance_logs', 'date_key', false);
   return data.map(mapAttendanceRow);
 }
 
@@ -635,8 +681,8 @@ export async function upsertLeaveRequest(lr: LeaveRequest) {
 }
 
 export async function fetchLeaveBalances(): Promise<Record<string, LeaveBalance>> {
-  const { data, error } = await supabase.from('leave_balances').select('*');
-  if (error || !data) return {};
+  const data = await fetchAllPaginated('leave_balances');
+  if (!data || data.length === 0) return {};
   const map: Record<string, LeaveBalance> = {};
   for (const row of data as any[]) {
     map[row.emp_id] = {
@@ -655,6 +701,27 @@ export async function upsertLeaveBalance(bal: LeaveBalance) {
     balances: bal.balances,
   });
   if (error) throw error;
+}
+
+export async function upsertLeaveBalancesBatch(balances: LeaveBalance[]) {
+  const uniqueMap = new Map<string, LeaveBalance>();
+  for (const b of balances) {
+    const id = String(b.empId || '').trim();
+    if (id && !uniqueMap.has(id)) {
+      uniqueMap.set(id, { ...b, empId: id });
+    }
+  }
+  const uniqueList = Array.from(uniqueMap.values());
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < uniqueList.length; i += CHUNK_SIZE) {
+    const chunk = uniqueList.slice(i, i + CHUNK_SIZE).map(bal => ({
+      emp_id: bal.empId,
+      year: bal.year,
+      balances: bal.balances,
+    }));
+    const { error } = await supabase.from('leave_balances').upsert(chunk);
+    if (error) throw error;
+  }
 }
 
 // ============================================================================

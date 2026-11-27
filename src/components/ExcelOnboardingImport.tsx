@@ -148,6 +148,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
   const [activeSheet, setActiveSheet] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyHighlighted, setOnlyHighlighted] = useState<boolean>(false);
+  const [skipExistingIds, setSkipExistingIds] = useState<boolean>(true);
+  const [duplicateInFileCount, setDuplicateInFileCount] = useState<number>(0);
   const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
   const [defaultSalaryType, setDefaultSalaryType] = useState<'HO' | 'Cash'>('HO');
   const [importMsg, setImportMsg] = useState<string | null>(null);
@@ -163,6 +165,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     const buffer = await file.arrayBuffer();
     const wb = XLSX.read(buffer, { type: 'array', cellStyles: true });
     const parsed: ImportedExcelEmployee[] = [];
+    const seenIds = new Set<string>();
+    let dupCount = 0;
 
     wb.SheetNames.forEach(sheetName => {
       const ws = wb.Sheets[sheetName];
@@ -250,6 +254,12 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         }
 
         const cleanId = rawId || `EMP-${parsed.length + 1001}`;
+        const normId = cleanId.toLowerCase();
+        if (seenIds.has(normId)) {
+          dupCount++;
+          continue;
+        }
+        seenIds.add(normId);
         const districtRaw = String(row[colDistrict] || '').trim();
         const { districtId, divisionId } = matchDistrict(districtRaw);
 
@@ -288,6 +298,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     });
 
     setRows(parsed);
+    setDuplicateInFileCount(dupCount);
     setActiveSheet('ALL');
     setOnlyHighlighted(false);
     setSelectedUids(new Set(parsed.map(p => p.uid)));
@@ -337,9 +348,24 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
   };
 
   const handleBulkImport = () => {
-    const targets = filteredRows.filter(r => selectedUids.has(r.uid));
+    const selectedTargets = filteredRows.filter(r => selectedUids.has(r.uid));
+    const skippedExisting = skipExistingIds
+      ? selectedTargets.filter(r => existingEmpIds.has(r.empId)).length
+      : 0;
+    const targets = skipExistingIds
+      ? selectedTargets.filter(r => !existingEmpIds.has(r.empId))
+      : selectedTargets;
+
     if (targets.length === 0) {
-      alert(locale === 'bn' ? 'কমপক্ষে একজন কর্মী সিলেক্ট করুন।' : 'Please select at least one row.');
+      alert(
+        skipExistingIds && skippedExisting > 0
+          ? locale === 'bn'
+            ? `সিলেক্ট করা সবগুলো (${skippedExisting} টি) Employee ID ইতিমধ্যেই ডাটাবেজে আছে! ডুপ্লিকেট এড়াতে সেগুলো স্কিপ করা হয়েছে।`
+            : `All ${skippedExisting} selected Employee IDs already exist in the database and were skipped to prevent duplicates.`
+          : locale === 'bn'
+          ? 'কমপক্ষে একজন কর্মী সিলেক্ট করুন।'
+          : 'Please select at least one row.'
+      );
       return;
     }
 
@@ -588,10 +614,23 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                     : `Highlighted Rows (${highlightedCount})`}
                 </span>
               </button>
+
+              <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 border border-slate-300 text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipExistingIds}
+                  onChange={e => setSkipExistingIds(e.target.checked)}
+                  className="cursor-pointer"
+                />
+                <span>
+                  {locale === 'bn' ? 'বিদ্যমান ID স্কিপ করুন (Unique Only)' : 'Skip Existing IDs (Unique Only)'}
+                </span>
+              </label>
             </div>
 
             <div className="text-xs font-bold text-slate-500">
-              Showing {filteredRows.length} rows
+              {filteredRows.length} unique IDs
+              {duplicateInFileCount > 0 ? ` · ${duplicateInFileCount} duplicate IDs skipped from Excel` : ''}
             </div>
           </div>
 

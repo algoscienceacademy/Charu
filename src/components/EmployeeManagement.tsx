@@ -45,6 +45,7 @@ interface EmployeeManagementProps {
   employees: Employee[];
   locale: Locale;
   onAddEmployee: (emp: Employee) => void;
+  onBulkImportEmployees?: (emps: Employee[], balances: LeaveBalance[]) => void;
   onUpdateEmployee?: (emp: Employee) => void;
   onDeleteEmployee?: (empId: string) => void;
   onAddLeaveBalance?: (balance: LeaveBalance) => void;
@@ -55,6 +56,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   employees,
   locale,
   onAddEmployee,
+  onBulkImportEmployees,
   onUpdateEmployee,
   onDeleteEmployee,
   onAddLeaveBalance,
@@ -412,14 +414,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onBulkImportEmployees={(newEmps, newBalances) => {
-            newEmps.forEach(emp => onAddEmployee(emp));
-            if (onAddLeaveBalance) {
-              newBalances.forEach(bal => onAddLeaveBalance(bal));
+            if (onBulkImportEmployees) {
+              onBulkImportEmployees(newEmps, newBalances);
+            } else {
+              newEmps.forEach(emp => onAddEmployee(emp));
+              if (onAddLeaveBalance) {
+                newBalances.forEach(bal => onAddLeaveBalance(bal));
+              }
             }
             setEditToast(
               locale === 'bn'
-                ? `${newEmps.length} জন কর্মী এক্সেল থেকে সফলভাবে ইমপোর্ট করা হয়েছে!`
-                : `${newEmps.length} employees imported from Excel!`
+                ? `${newEmps.length} জন ইউনিক কর্মী এক্সেল থেকে সফলভাবে ইমপোর্ট করা হয়েছে!`
+                : `${newEmps.length} unique employees imported from Excel!`
             );
             setTimeout(() => setEditToast(null), 5000);
           }}

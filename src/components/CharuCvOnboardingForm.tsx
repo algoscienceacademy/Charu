@@ -323,9 +323,16 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
       return;
     }
 
-    setIsSubmitting(true);
-
     const cleanEmpId = empId.trim() || `EMP-${nextSeq}`;
+    if (employees.some(existing => String(existing.empId).trim().toLowerCase() === cleanEmpId.toLowerCase())) {
+      alert(
+        locale === 'bn'
+          ? `Employee ID #${cleanEmpId} ইতিমধ্যেই ডাটাবেজে আছে! ডুপ্লিকেট আইডি অনুমোদিত নয়।`
+          : `Employee ID #${cleanEmpId} already exists! Duplicate Employee IDs are not allowed.`
+      );
+      return;
+    }
+    setIsSubmitting(true);
     const cleanDeviceCode = deviceCode.trim() || String(nextSeq);
     const selectedSecObj = CHARU_FACTORY_SECTIONS.find(
       s => s.nameEn.toLowerCase() === selectedSection.toLowerCase() || s.nameBn === selectedSection

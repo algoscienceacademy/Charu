@@ -62,6 +62,7 @@ import {
   fetchUserProfile,
   fetchEmployees,
   upsertEmployee,
+  upsertEmployeesBatch,
   deleteEmployeeById,
   sendNotificationEmail,
   fetchAttendanceLogs,
@@ -74,6 +75,7 @@ import {
   upsertLeaveRequest,
   fetchLeaveBalances,
   upsertLeaveBalance,
+  upsertLeaveBalancesBatch,
   fetchOvertimeRecords,
   updateOvertimeDecision,
   fetchNotices,
@@ -1527,11 +1529,32 @@ export default function App() {
                 employees={employees}
                 locale={locale}
                 onAddEmployee={newEmp => {
-                  setEmployees(prev => [newEmp, ...prev]);
+                  setEmployees(prev => {
+                    const exists = prev.some(e => e.empId === newEmp.empId);
+                    return exists ? prev.map(e => (e.empId === newEmp.empId ? newEmp : e)) : [newEmp, ...prev];
+                  });
                   if (newEmp.empId === currentUser.empId && newEmp.photoUrl) {
                     setCurrentUser(prev => ({ ...prev, avatarUrl: newEmp.photoUrl }));
                   }
                   upsertEmployee(newEmp).catch(console.error);
+                }}
+                onBulkImportEmployees={(newEmps, newBalances) => {
+                  setEmployees(prev => {
+                    const map = new Map(prev.map(e => [e.empId, e]));
+                    for (const emp of newEmps) {
+                      map.set(emp.empId, emp);
+                    }
+                    return Array.from(map.values());
+                  });
+                  setLeaveBalances(prev => {
+                    const next = { ...prev };
+                    for (const bal of newBalances) {
+                      next[bal.empId] = bal;
+                    }
+                    return next;
+                  });
+                  upsertEmployeesBatch(newEmps).catch(console.error);
+                  upsertLeaveBalancesBatch(newBalances).catch(console.error);
                 }}
                 onUpdateEmployee={updatedEmp => {
                   setEmployees(prev => prev.map(e => (e.empId === updatedEmp.empId ? updatedEmp : e)));
