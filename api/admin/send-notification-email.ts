@@ -38,7 +38,7 @@ async function getSmtpConfig() {
 
 async function dispatchCharuEmail(toEmail: string, subject: string, html: string, text: string) {
   const cfg = await getSmtpConfig();
-  if (!cfg.host || !cfg.pass) {
+  if (!cfg.host || !cfg.user || !cfg.pass) {
     return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
   const recipients = String(toEmail || '')
@@ -49,16 +49,11 @@ async function dispatchCharuEmail(toEmail: string, subject: string, html: string
     return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
   }
 
-  const authUser =
-    cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
-      ? 'sshahrearhossain@gmail.com'
-      : cfg.user;
-
   const transporter = nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.port === 465,
-    auth: { user: authUser, pass: cfg.pass },
+    auth: { user: cfg.user, pass: cfg.pass },
   });
   const cleanFrom =
     cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')

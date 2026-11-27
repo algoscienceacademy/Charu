@@ -28,8 +28,8 @@ async function getSmtpConfig() {
       return {
         host: v.host || process.env.SMTP_HOST || 'smtp.gmail.com',
         port: Number(v.port || process.env.SMTP_PORT || 587),
-        user: v.user || process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
-        pass: v.pass || process.env.SMTP_PASS || 'vmteqykearbrhupn',
+        user: v.user || process.env.SMTP_USER || 'charuhcm@gmail.com',
+        pass: v.pass || process.env.SMTP_PASS || '',
         from: v.from || process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
       };
     }
@@ -39,15 +39,15 @@ async function getSmtpConfig() {
   return {
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: Number(process.env.SMTP_PORT || 587),
-    user: process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
-    pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
+    user: process.env.SMTP_USER || 'charuhcm@gmail.com',
+    pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
   };
 }
 
 async function dispatchCharuEmail(toEmail: string, subject: string, html: string, text: string) {
   const cfg = await getSmtpConfig();
-  if (!cfg.host || !cfg.pass) {
+  if (!cfg.host || !cfg.user || !cfg.pass) {
     return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
   const recipients = String(toEmail || '')
@@ -58,17 +58,11 @@ async function dispatchCharuEmail(toEmail: string, subject: string, html: string
     return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
   }
 
-  // If using default Google App password, Gmail requires authentication as the account that created it
-  const authUser =
-    cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
-      ? 'sshahrearhossain@gmail.com'
-      : cfg.user;
-
   const transporter = nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.port === 465,
-    auth: { user: authUser, pass: cfg.pass },
+    auth: { user: cfg.user, pass: cfg.pass },
   });
 
   const cleanFrom =

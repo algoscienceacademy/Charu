@@ -740,7 +740,7 @@ async function startServer() {
         return {
           host: v.host || process.env.SMTP_HOST || 'smtp.gmail.com',
           port: Number(v.port || process.env.SMTP_PORT || 587),
-          user: v.user || process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
+          user: v.user || process.env.SMTP_USER || 'charuhcm@gmail.com',
           pass: v.pass || process.env.SMTP_PASS || 'vmteqykearbrhupn',
           from: v.from || process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
         };
@@ -751,7 +751,7 @@ async function startServer() {
     return {
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
       port: Number(process.env.SMTP_PORT || 587),
-      user: process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
+      user: process.env.SMTP_USER || 'charuhcm@gmail.com',
       pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
       from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
     };
@@ -770,16 +770,11 @@ async function startServer() {
       return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
     }
 
-    const authUser =
-      cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
-        ? 'sshahrearhossain@gmail.com'
-        : cfg.user;
-
     const transporter = nodemailer.createTransport({
       host: cfg.host,
       port: cfg.port,
       secure: cfg.port === 465,
-      auth: { user: authUser, pass: cfg.pass },
+      auth: { user: cfg.user, pass: cfg.pass },
     });
     const cleanFrom =
       cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')

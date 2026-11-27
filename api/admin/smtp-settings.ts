@@ -49,16 +49,11 @@ async function dispatchCharuEmail(toEmail: string, subject: string, html: string
     return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
   }
 
-  const authUser =
-    cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
-      ? 'sshahrearhossain@gmail.com'
-      : cfg.user;
-
   const transporter = nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.port === 465,
-    auth: { user: authUser, pass: cfg.pass },
+    auth: { user: cfg.user, pass: cfg.pass },
   });
   const cleanFrom =
     cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')
