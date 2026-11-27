@@ -691,9 +691,60 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
               </thead>
               <tbody className="divide-y divide-[#EDE4DC]">
                 {filteredWeeklyEmployees.slice(0, 150).map(emp => {
-                  const currentDay = emp.schedule?.weeklyOff?.weekday ?? 5;
                   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                   const todayCode = emp.schedule?.dailyRoster?.[bdToday];
+
+                  // Derive effective weekly-off weekday from uploaded dailyRoster / customDates if present
+                  const currentMonthPrefix = bdToday.slice(0, 7);
+                  const doDatesFromRoster = Object.entries(emp.schedule?.dailyRoster || {})
+                    .filter(([, code]) => code === 'D/O')
+                    .map(([dt]) => dt);
+                  const doDatesThisMonth = doDatesFromRoster.filter(dt => dt.startsWith(currentMonthPrefix));
+                  const sourceDoDates =
+                    doDatesThisMonth.length > 0
+                      ? doDatesThisMonth
+                      : doDatesFromRoster.length > 0
+                      ? doDatesFromRoster
+                      : emp.schedule?.weeklyOff?.customDates || [];
+
+                  let currentDay = emp.schedule?.weeklyOff?.weekday ?? 5;
+                  let isFromRoster = false;
+                  if (sourceDoDates.length > 0 && emp.schedule?.weeklyOff?.mode !== 'weekday') {
+                    const freq = new Map<number, number>();
+                    sourceDoDates.forEach(dt => {
+                      const dow = new Date(`${dt}T00:00:00Z`).getUTCDay();
+                      if (!isNaN(dow)) freq.set(dow, (freq.get(dow) || 0) + 1);
+                    });
+                    let bestDay = currentDay;
+                    let bestCount = -1;
+                    for (const [d, c] of freq.entries()) {
+                      if (c > bestCount) {
+                        bestCount = c;
+                        bestDay = d;
+                      }
+                    }
+                    currentDay = bestDay;
+                    isFromRoster = true;
+                  } else if (sourceDoDates.length > 0 && emp.schedule?.weeklyOff?.weekday === 5) {
+                    // Also override default Friday if uploaded roster has non-Friday D/O days
+                    const freq = new Map<number, number>();
+                    sourceDoDates.forEach(dt => {
+                      const dow = new Date(`${dt}T00:00:00Z`).getUTCDay();
+                      if (!isNaN(dow)) freq.set(dow, (freq.get(dow) || 0) + 1);
+                    });
+                    let bestDay = currentDay;
+                    let bestCount = -1;
+                    for (const [d, c] of freq.entries()) {
+                      if (c > bestCount) {
+                        bestCount = c;
+                        bestDay = d;
+                      }
+                    }
+                    if (bestDay !== 5) {
+                      currentDay = bestDay;
+                      isFromRoster = true;
+                    }
+                  }
 
                   return (
                     <tr
@@ -722,8 +773,13 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                         )}
                       </td>
                       <td className="p-3">
-                        <span className="px-2.5 py-1 rounded-full bg-gray-100 text-[#2A1A1B] font-bold">
-                          {dayNames[currentDay]}
+                        <span className="px-2.5 py-1 rounded-full bg-gray-100 text-[#2A1A1B] font-bold inline-flex items-center gap-1">
+                          <span>{dayNames[currentDay]}</span>
+                          {isFromRoster && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-extrabold">
+                              Roster
+                            </span>
+                          )}
                         </span>
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
