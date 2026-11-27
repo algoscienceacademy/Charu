@@ -89,6 +89,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     descriptionBn: 'নিজের দৈনিক উপস্থিতি কার্ড, পাঞ্চ টাইমলাইন ও লেটের মিনিট দেখা',
   },
   {
+    id: 'view_live_attendance',
+    category: 'attendance',
+    nameEn: 'Live Attendance Monitor (Who Arrived First)',
+    nameBn: 'লাইভ হাজিরা (কে কার আগে) দেখা',
+    descriptionEn: 'View real-time arrival/departure radar (Admin: All sections, HOD: Own section only)',
+    descriptionBn: 'লাইভ প্রবেশ ও প্রস্থান ক্রম দেখা (অ্যাডমিন: সব বিভাগ, এইচওডি: নিজ সেকশন, এমপ্লয়ি: বন্ধ)',
+    badge: 'Live Radar',
+  },
+  {
     id: 'view_team_attendance',
     category: 'attendance',
     nameEn: 'View Team / Department Summary Grid',
@@ -359,6 +368,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   // 1. HR ADMIN: Has ALL powers enabled by default
   admin: {
     view_own_attendance: true,
+    view_live_attendance: true,
     view_team_attendance: true,
     manual_attendance_entry: true,
     export_attendance_sheet: true,
@@ -393,6 +403,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   // 2. HOD: Managerial powers (Approve leaves, verify adjustments, check OT, view directory, view team attendance)
   hod: {
     view_own_attendance: true,
+    view_live_attendance: true,
     view_team_attendance: true,
     manual_attendance_entry: false, // Only HR
     export_attendance_sheet: true,
@@ -427,6 +438,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   // 3. EMPLOYEE: Self-service features only
   employee: {
     view_own_attendance: true,
+    view_live_attendance: false,
     view_team_attendance: false,
     manual_attendance_entry: false,
     export_attendance_sheet: false,

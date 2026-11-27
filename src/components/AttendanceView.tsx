@@ -44,6 +44,9 @@ interface AttendanceViewProps {
   canManualEntry?: boolean;
   canViewTeam?: boolean;
   canViewBiometricLogs?: boolean;
+  canViewLiveAttendance?: boolean;
+  currentUserDeptIds?: string[];
+  currentUserDeptName?: string;
 }
 
 export const AttendanceView: React.FC<AttendanceViewProps> = ({
@@ -60,12 +63,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   canManualEntry,
   canViewTeam,
   canViewBiometricLogs,
+  canViewLiveAttendance,
+  currentUserDeptIds = [],
+  currentUserDeptName = '',
 }) => {
   const isHR = ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentRole);
   const isManager = isHR || ['hod', 'supervisor'].includes(currentRole);
   const showManualEntry = canManualEntry !== undefined ? canManualEntry : isHR;
   const showTeamGrid = canViewTeam !== undefined ? canViewTeam : isManager;
   const showBiometricLogs = canViewBiometricLogs !== undefined ? canViewBiometricLogs : isManager;
+  const showLiveMonitor = canViewLiveAttendance !== undefined ? canViewLiveAttendance : isManager;
 
   const getBdToday = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const bdToday = getBdToday();
@@ -488,17 +495,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </button>
           )}
 
-          <button
-            onClick={() => setSubTab('liveMonitor')}
-            className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 ${
-              subTab === 'liveMonitor'
-                ? 'bg-[#EC1C24] text-white shadow-sm'
-                : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
-            <span>{locale === 'bn' ? 'লাইভ হাজিরা মনিটর' : 'Live Monitor'}</span>
-          </button>
+          {showLiveMonitor && (
+            <button
+              onClick={() => setSubTab('liveMonitor')}
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 ${
+                subTab === 'liveMonitor'
+                  ? 'bg-[#EC1C24] text-white shadow-sm'
+                  : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
+              <span>{locale === 'bn' ? 'লাইভ হাজিরা মনিটর' : 'Live Monitor'}</span>
+            </button>
+          )}
 
           {showManualEntry && (
             <button
@@ -1484,11 +1493,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       )}
 
       {/* SUBTAB 4: LIVE ATTENDANCE MONITOR */}
-      {subTab === 'liveMonitor' && (
+      {subTab === 'liveMonitor' && showLiveMonitor && (
         <LiveAttendanceMonitor
           currentRole={currentRole}
           locale={locale}
           currentEmpId={currentEmpId}
+          currentUserDeptIds={currentUserDeptIds}
+          currentUserDeptName={currentUserDeptName}
           employees={employees}
           attendanceLogs={attendanceLogs}
           onRequestAdjustment={() => {

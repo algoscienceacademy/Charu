@@ -44,6 +44,7 @@ const DEPT_MAP: Record<string, { en: string; bn: string }> = {
 export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale, currentUid }) => {
   const isBn = locale === 'bn';
   const [users, setUsers] = useState<UserSession[]>([]);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -687,6 +688,46 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
         </form>
       )}
 
+      {/* Search Bar by ID / Name / Email */}
+      <div className="px-4 py-3 bg-[#FAF6F2] border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <input
+            type="text"
+            value={userSearchQuery}
+            onChange={e => setUserSearchQuery(e.target.value)}
+            placeholder={
+              isBn
+                ? 'আইডি (ID), নাম বা ইমেইল দিয়ে খুঁজুন (যেমন: 4517)...'
+                : 'Search by Emp ID, Name or Email (e.g. 4517)...'
+            }
+            className="w-full px-3.5 py-2 rounded-xl border border-gray-200 bg-white text-xs font-bold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+          />
+        </div>
+        <span className="text-[11px] font-bold text-gray-500">
+          {isBn
+            ? `মোট ${users.filter(u => {
+                const q = userSearchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (u.empId || '').toLowerCase().includes(q) ||
+                  (u.nameEn || '').toLowerCase().includes(q) ||
+                  (u.nameBn || '').toLowerCase().includes(q) ||
+                  (u.email || '').toLowerCase().includes(q)
+                );
+              }).length} / ${users.length} জন`
+            : `${users.filter(u => {
+                const q = userSearchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (u.empId || '').toLowerCase().includes(q) ||
+                  (u.nameEn || '').toLowerCase().includes(q) ||
+                  (u.nameBn || '').toLowerCase().includes(q) ||
+                  (u.email || '').toLowerCase().includes(q)
+                );
+              }).length} / ${users.length} users`}
+        </span>
+      </div>
+
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] font-bold border-b border-gray-100">
@@ -699,7 +740,18 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {users.map(u => (
+            {users
+              .filter(u => {
+                const q = userSearchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (u.empId || '').toLowerCase().includes(q) ||
+                  (u.nameEn || '').toLowerCase().includes(q) ||
+                  (u.nameBn || '').toLowerCase().includes(q) ||
+                  (u.email || '').toLowerCase().includes(q)
+                );
+              })
+              .map(u => (
               <tr key={u.uid} className="hover:bg-gray-50/60">
                 <td className="px-4 py-3 font-bold text-[#2A1A1B]">
                   <div>{isBn ? u.nameBn : u.nameEn}</div>

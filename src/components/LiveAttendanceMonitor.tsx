@@ -67,6 +67,8 @@ interface LiveAttendanceMonitorProps {
   currentRole: Role;
   locale: Locale;
   currentEmpId?: string;
+  currentUserDeptIds?: string[];
+  currentUserDeptName?: string;
   employees?: Employee[];
   attendanceLogs?: AttendanceRecord[];
   onRequestAdjustment?: () => void;
@@ -79,6 +81,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   currentRole,
   locale,
   currentEmpId = '',
+  currentUserDeptIds = [],
+  currentUserDeptName = '',
   employees = [],
   attendanceLogs = [],
   onRequestAdjustment,
@@ -92,11 +96,30 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     if (['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole)) {
       return 'admin';
     }
-    if (currentRole === 'hod') {
+    if (currentRole === 'hod' || currentRole === 'supervisor') {
       return 'hod';
     }
     return 'employee';
   }, [currentRole, defaultPerspective]);
+
+  // HOD allowed section/department tokens (so HOD only sees their own section!)
+  const hodAllowedTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    (currentUserDeptIds || []).forEach(id => {
+      if (id && id !== 'all') tokens.add(id.trim().toLowerCase());
+    });
+    if (currentUserDeptName && currentUserDeptName.toLowerCase() !== 'all') {
+      tokens.add(currentUserDeptName.trim().toLowerCase());
+    }
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    if (selfEmp) {
+      if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
+      if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
+      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+    }
+    return Array.from(tokens).filter(Boolean);
+  }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
 
   // Common filters
   const [selectedShift, setSelectedShift] = useState<string>('all');
@@ -292,16 +315,41 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return entries;
   }, [employees, attendanceLogs, selectedDate]);
 
+  // Role-scoped entries: Admin = All, HOD = Own Section Only, Employee = Self Only
+  const scopedLiveEntries = useMemo(() => {
+    if (perspective === 'admin') return liveEntries;
+    if (perspective === 'employee') {
+      return liveEntries.filter(
+        e => e.empId === currentEmpId || e.deviceCode === currentEmpId
+      );
+    }
+    // perspective === 'hod': strictly own section/department only
+    if (hodAllowedTokens.length === 0) {
+      return liveEntries.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
+    }
+    return liveEntries.filter(e => {
+      const hay = [
+        e.deptId,
+        e.deptNameEn,
+        e.sectionId,
+        e.sectionNameEn,
+      ]
+        .filter(Boolean)
+        .map(s => s.toLowerCase());
+      return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+    });
+  }, [liveEntries, perspective, currentEmpId, hodAllowedTokens]);
+
   // Filtered entries for HOD & Admin views
   const filteredEntries = useMemo(() => {
-    return filterAdminLiveAttendance(liveEntries, {
-      department: selectedSection,
+    return filterAdminLiveAttendance(scopedLiveEntries, {
+      department: perspective === 'hod' ? 'all' : selectedSection,
       shift: selectedShift,
       cadre: selectedCadre,
       searchQuery,
       dateKey: selectedDate,
     });
-  }, [liveEntries, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
+  }, [scopedLiveEntries, perspective, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
 
   // Ranked chronological entries ("কে কার আগে ঢুকছে, কে কার পরে ঢুকছে")
   const rankedEntries = useMemo(() => {
@@ -341,8 +389,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   const liveArrivalEntries = useMemo(() => {
     const base =
       liveRadarMode === 'in'
-        ? liveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '')
-        : liveEntries.filter(e => e.outAt !== null && e.outAt !== undefined && e.outAt !== '');
+        ? scopedLiveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '')
+        : scopedLiveEntries.filter(e => e.outAt !== null && e.outAt !== undefined && e.outAt !== '');
 
     const sorted =
       liveRadarMode === 'in'

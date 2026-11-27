@@ -1044,28 +1044,30 @@ export default function App() {
                     {locale === 'bn' ? 'দৈনিক উপস্থিতি ও ছুটি' : 'ATTENDANCE & LEAVES'}
                   </div>
                   <div className="space-y-1">
-                    <button
-                      onClick={() => setActiveNav('liveAttendance')}
-                      className={`w-full px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition ${
-                        activeNav === 'liveAttendance'
-                          ? 'bg-white text-[#000000] shadow-sm relative overflow-hidden pl-4'
-                          : 'text-white/70 hover:text-white hover:bg-white/5'
-                      }`}
-                    >
-                      {activeNav === 'liveAttendance' && (
-                        <div className="absolute left-0 top-0 w-1.5 h-full bg-[#EC1C24]" />
-                      )}
-                      <span className="flex items-center gap-2.5">
-                        <span className="relative flex h-2.5 w-2.5 items-center justify-center">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    {canAccess('view_live_attendance') && (
+                      <button
+                        onClick={() => setActiveNav('liveAttendance')}
+                        className={`w-full px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition ${
+                          activeNav === 'liveAttendance'
+                            ? 'bg-white text-[#000000] shadow-sm relative overflow-hidden pl-4'
+                            : 'text-white/70 hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        {activeNav === 'liveAttendance' && (
+                          <div className="absolute left-0 top-0 w-1.5 h-full bg-[#EC1C24]" />
+                        )}
+                        <span className="flex items-center gap-2.5">
+                          <span className="relative flex h-2.5 w-2.5 items-center justify-center">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                          </span>
+                          <span>{locale === 'bn' ? 'লাইভ হাজিরা (কে কার আগে)' : 'Live Attendance'}</span>
                         </span>
-                        <span>{locale === 'bn' ? 'লাইভ হাজিরা (কে কার আগে)' : 'Live Attendance'}</span>
-                      </span>
-                      <span className="text-[9px] bg-emerald-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
-                        LIVE
-                      </span>
-                    </button>
+                        <span className="text-[9px] bg-emerald-500 text-slate-950 font-black px-1.5 py-0.2 rounded-full">
+                          LIVE
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       onClick={() => setActiveNav('attendance')}
@@ -1314,7 +1316,9 @@ export default function App() {
             <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none border-b border-[#EDE4DC]">
               {[
                 { id: 'workforceMap', label: locale === 'bn' ? 'মানচিত্র (৬৪)' : 'Map (64)', icon: MapPin },
-                { id: 'liveAttendance', label: locale === 'bn' ? 'লাইভ হাজিরা' : 'Live Attend', icon: Clock },
+                ...(canAccess('view_live_attendance')
+                  ? [{ id: 'liveAttendance', label: locale === 'bn' ? 'লাইভ হাজিরা' : 'Live Attend', icon: Clock }]
+                  : []),
                 { id: 'attendance', label: locale === 'bn' ? 'হাজিরা' : 'Attendance', icon: Clock },
                 { id: 'leaves', label: locale === 'bn' ? 'ছুটি' : 'Leaves', icon: Calendar },
                 { id: 'overtime', label: locale === 'bn' ? 'ওভারটাইম' : 'Overtime', icon: Award },
@@ -1408,11 +1412,13 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'liveAttendance' && (
+            {activeNav === 'liveAttendance' && canAccess('view_live_attendance') && (
               <LiveAttendanceMonitor
                 currentRole={currentUser.role}
                 locale={locale}
                 currentEmpId={currentUser.empId}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
                 employees={employees}
                 attendanceLogs={attendanceLogs}
                 onRequestAdjustment={() => handleOpenAdjustmentRequest(attendanceLogs[0])}
@@ -1433,6 +1439,9 @@ export default function App() {
                 canManualEntry={canAccess('manual_attendance_entry')}
                 canViewTeam={canAccess('view_team_attendance')}
                 canViewBiometricLogs={canAccess('view_biometric_logs')}
+                canViewLiveAttendance={canAccess('view_live_attendance')}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
                 onRequestAdjustment={handleOpenAdjustmentRequest}
                 onManualAttendanceSave={rec => {
                   const newAtt: AttendanceRecord = {
