@@ -56,6 +56,22 @@ export interface RawBiometricLog {
 
 export const BIOMETRIC_TERMINALS: BiometricTerminal[] = [
   {
+    id: 'VGU6243800108',
+    nameEn: 'Charu Factory Gate 2 Terminal (ADMS)',
+    nameBn: 'চারু কারখানা গেট ২ টার্মিনাল (এডিএমএস)',
+    locationEn: 'Gate 2, Charu Ceramic Industries Ltd., Sreepur, Gazipur',
+    locationBn: 'গেট ২, চারু সিরামিক ইন্ডাস্ট্রিজ লিমিটেড, শ্রীপুর, গাজীপুর',
+    ip: '192.168.3.205',
+    port: 4370,
+    model: 'ZKTeco ADMS Live Hardware',
+    status: 'online',
+    firmware: 'Ver 6.60 ADMS Cloud',
+    lastHeartbeat: '2026-11-27 08:46:16',
+    registeredUsers: 850,
+    bufferPunches: 0,
+    supportedModes: ['fingerprint', 'face', 'rfid'],
+  },
+  {
     id: 'zk-fact-01',
     nameEn: 'Factory Main Gate — Turnstile 01',
     nameBn: 'কারখানা মেইন গেট — টার্নস্টাইল ০১',
