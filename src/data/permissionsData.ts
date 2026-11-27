@@ -98,6 +98,15 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
     badge: 'Live Radar',
   },
   {
+    id: 'view_live_attendance_all_sections',
+    category: 'attendance',
+    nameEn: 'Live Attendance: View All Sections (Uncheck = Own Section Only)',
+    nameBn: 'লাইভ হাজিরা (কে কার আগে): সকল সেকশন দেখা (আনচেক = শুধু নিজ সেকশন)',
+    descriptionEn: 'When unchecked for HOD, HOD can only see arrival/departure sequence of their own section',
+    descriptionBn: 'এইচওডি-র জন্য আনচেক থাকলে সে শুধুমাত্র নিজ সেকশনের কে কার আগে ঢুকছে তা দেখতে পারবে',
+    badge: 'Scope Control',
+  },
+  {
     id: 'view_team_attendance',
     category: 'attendance',
     nameEn: 'View Team / Department Summary Grid',
@@ -369,6 +378,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   admin: {
     view_own_attendance: true,
     view_live_attendance: true,
+    view_live_attendance_all_sections: true,
     view_team_attendance: true,
     manual_attendance_entry: true,
     export_attendance_sheet: true,
@@ -404,6 +414,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   hod: {
     view_own_attendance: true,
     view_live_attendance: true,
+    view_live_attendance_all_sections: false,
     view_team_attendance: true,
     manual_attendance_entry: false, // Only HR
     export_attendance_sheet: true,
@@ -439,6 +450,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
   employee: {
     view_own_attendance: true,
     view_live_attendance: false,
+    view_live_attendance_all_sections: false,
     view_team_attendance: false,
     manual_attendance_entry: false,
     export_attendance_sheet: false,

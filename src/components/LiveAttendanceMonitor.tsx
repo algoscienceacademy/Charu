@@ -69,6 +69,7 @@ interface LiveAttendanceMonitorProps {
   currentEmpId?: string;
   currentUserDeptIds?: string[];
   currentUserDeptName?: string;
+  canViewAllSections?: boolean;
   employees?: Employee[];
   attendanceLogs?: AttendanceRecord[];
   onRequestAdjustment?: () => void;
@@ -83,6 +84,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   currentEmpId = '',
   currentUserDeptIds = [],
   currentUserDeptName = '',
+  canViewAllSections,
   employees = [],
   attendanceLogs = [],
   onRequestAdjustment,
@@ -315,7 +317,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return entries;
   }, [employees, attendanceLogs, selectedDate]);
 
-  // Role-scoped entries: Admin = All, HOD = Own Section Only, Employee = Self Only
+  // Role-scoped entries: Admin (or canViewAllSections) = All, HOD = Own Section Only, Employee = Self Only
   const scopedLiveEntries = useMemo(() => {
     if (perspective === 'admin') return liveEntries;
     if (perspective === 'employee') {
@@ -323,7 +325,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         e => e.empId === currentEmpId || e.deviceCode === currentEmpId
       );
     }
-    // perspective === 'hod': strictly own section/department only
+    if (canViewAllSections === true) return liveEntries;
+    // perspective === 'hod' and !canViewAllSections: strictly own section/department only
     if (hodAllowedTokens.length === 0) {
       return liveEntries.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
     }
@@ -338,18 +341,18 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         .map(s => s.toLowerCase());
       return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
     });
-  }, [liveEntries, perspective, currentEmpId, hodAllowedTokens]);
+  }, [liveEntries, perspective, currentEmpId, hodAllowedTokens, canViewAllSections]);
 
   // Filtered entries for HOD & Admin views
   const filteredEntries = useMemo(() => {
     return filterAdminLiveAttendance(scopedLiveEntries, {
-      department: perspective === 'hod' ? 'all' : selectedSection,
+      department: perspective === 'hod' && !canViewAllSections ? 'all' : selectedSection,
       shift: selectedShift,
       cadre: selectedCadre,
       searchQuery,
       dateKey: selectedDate,
     });
-  }, [scopedLiveEntries, perspective, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
+  }, [scopedLiveEntries, perspective, canViewAllSections, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
 
   // Ranked chronological entries ("কে কার আগে ঢুকছে, কে কার পরে ঢুকছে")
   const rankedEntries = useMemo(() => {

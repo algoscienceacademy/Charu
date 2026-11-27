@@ -423,6 +423,141 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
         </div>
       </div>
 
+      {/* QUICK RBAC CONTROL: LIVE ATTENDANCE (কে কার আগে) & SECTION SCOPE */}
+      <div className="bg-gradient-to-r from-[#0D0D0D] via-[#1B1B1B] to-[#2B0B0E] text-white rounded-2xl border border-[#EC1C24]/40 p-5 shadow-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
+          <div>
+            <h4 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>
+                {locale === 'bn'
+                  ? 'লাইভ হাজিরা (কে কার আগে) — রোল ও সেকশন ক্ষমতা বণ্টন'
+                  : 'Live Attendance (Who Arrived First) — Role & Section Scope'}
+              </span>
+            </h4>
+            <p className="text-[11px] text-white/70 mt-0.5">
+              {locale === 'bn'
+                ? 'এমপ্লয়ি বা এইচওডি-কে লাইভ হাজিরার ক্ষমতা দিন এবং এইচওডি শুধু নিজ সেকশন নাকি সকল সেকশন দেখবে তা নির্ধারণ করুন।'
+                : 'Enable/disable Live Attendance for Employee & HOD, and restrict HOD to their own section only.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          {/* Admin Card */}
+          <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 space-y-2">
+            <div className="font-extrabold text-amber-400">
+              {locale === 'bn' ? 'অ্যাডমিন (Admin)' : 'Admin'}
+            </div>
+            <div className="text-[11px] text-white/80">
+              {locale === 'bn'
+                ? 'সকল সেকশন ও সকল কর্মীর লাইভ হাজিরা (কে কার আগে) দেখতে পারবেন।'
+                : 'Full access to all sections and all employees.'}
+            </div>
+            <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold text-[10px] border border-emerald-500/30">
+              {locale === 'bn' ? '✓ সকল সেকশন চালু' : '✓ All Sections Enabled'}
+            </span>
+          </div>
+
+          {/* HOD Card with Section Scope Sub-toggle */}
+          <div className="bg-white/5 border border-white/15 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-sky-300">
+                {locale === 'bn' ? 'এইচওডি (HOD)' : 'HOD'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdatePermissions(toggleRolePermission(permissions, 'hod', 'view_live_attendance'));
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer transition ${
+                  permissions.hod?.view_live_attendance
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-white/10 text-white/70'
+                }`}
+              >
+                {permissions.hod?.view_live_attendance
+                  ? locale === 'bn' ? '✓ চালু (ON)' : '✓ ON'
+                  : locale === 'bn' ? '✕ বন্ধ (OFF)' : '✕ OFF'}
+              </button>
+            </div>
+
+            {permissions.hod?.view_live_attendance && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <div className="text-[10px] font-bold text-white/70">
+                  {locale === 'bn' ? 'এইচওডি-র দেখার সীমা (Scope):' : 'HOD Visibility Scope:'}
+                </div>
+                <div className="flex gap-1.5 bg-black/40 p-1 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (permissions.hod?.view_live_attendance_all_sections) {
+                        onUpdatePermissions(
+                          toggleRolePermission(permissions, 'hod', 'view_live_attendance_all_sections')
+                        );
+                      }
+                    }}
+                    className={`flex-1 py-1 px-2 rounded text-[10px] font-extrabold cursor-pointer transition ${
+                      !permissions.hod?.view_live_attendance_all_sections
+                        ? 'bg-[#EC1C24] text-white'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Section Only'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!permissions.hod?.view_live_attendance_all_sections) {
+                        onUpdatePermissions(
+                          toggleRolePermission(permissions, 'hod', 'view_live_attendance_all_sections')
+                        );
+                      }
+                    }}
+                    className={`flex-1 py-1 px-2 rounded text-[10px] font-extrabold cursor-pointer transition ${
+                      permissions.hod?.view_live_attendance_all_sections
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Employee Card */}
+          <div className="bg-white/5 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-rose-300">
+                {locale === 'bn' ? 'এমপ্লয়ি (Employee)' : 'Employee'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdatePermissions(toggleRolePermission(permissions, 'employee', 'view_live_attendance'));
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer transition ${
+                  permissions.employee?.view_live_attendance
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-red-500/20 text-red-300 border border-red-500/30'
+                }`}
+              >
+                {permissions.employee?.view_live_attendance
+                  ? locale === 'bn' ? '✓ চালু (শুধু নিজের)' : '✓ ON (Self Only)'
+                  : locale === 'bn' ? '✕ বন্ধ (OFF)' : '✕ OFF'}
+              </button>
+            </div>
+            <div className="text-[11px] text-white/70">
+              {locale === 'bn'
+                ? 'বন্ধ থাকলে এমপ্লয়ি এই ট্যাব দেখবে না। চালু করলেও শুধু নিজের হাজিরা ছাড়া অন্য কারোটা দেখতে পারবে না।'
+                : 'Hidden when OFF. Even if ON, employees only see their own attendance.'}
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* CHECKLIST BY CATEGORIES */}
       <div className="space-y-5">
         {PERMISSION_CATEGORIES.map(category => {

@@ -1419,6 +1419,7 @@ export default function App() {
                 currentEmpId={currentUser.empId}
                 currentUserDeptIds={currentUser.deptIds}
                 currentUserDeptName={currentUser.deptNameEn}
+                canViewAllSections={canAccess('view_live_attendance_all_sections')}
                 employees={employees}
                 attendanceLogs={attendanceLogs}
                 onRequestAdjustment={() => handleOpenAdjustmentRequest(attendanceLogs[0])}
@@ -1440,6 +1441,7 @@ export default function App() {
                 canViewTeam={canAccess('view_team_attendance')}
                 canViewBiometricLogs={canAccess('view_biometric_logs')}
                 canViewLiveAttendance={canAccess('view_live_attendance')}
+                canViewAllSectionsLive={canAccess('view_live_attendance_all_sections')}
                 currentUserDeptIds={currentUser.deptIds}
                 currentUserDeptName={currentUser.deptNameEn}
                 onRequestAdjustment={handleOpenAdjustmentRequest}

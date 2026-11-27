@@ -45,6 +45,7 @@ interface AttendanceViewProps {
   canViewTeam?: boolean;
   canViewBiometricLogs?: boolean;
   canViewLiveAttendance?: boolean;
+  canViewAllSectionsLive?: boolean;
   currentUserDeptIds?: string[];
   currentUserDeptName?: string;
 }
@@ -64,6 +65,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   canViewTeam,
   canViewBiometricLogs,
   canViewLiveAttendance,
+  canViewAllSectionsLive,
   currentUserDeptIds = [],
   currentUserDeptName = '',
 }) => {
@@ -1500,6 +1502,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           currentEmpId={currentEmpId}
           currentUserDeptIds={currentUserDeptIds}
           currentUserDeptName={currentUserDeptName}
+          canViewAllSections={canViewAllSectionsLive}
           employees={employees}
           attendanceLogs={attendanceLogs}
           onRequestAdjustment={() => {
