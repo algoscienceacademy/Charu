@@ -52,9 +52,9 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
   const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [smtpHost, setSmtpHost] = useState('smtp.gmail.com');
   const [smtpPort, setSmtpPort] = useState('587');
-  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpUser, setSmtpUser] = useState('charuhcm@gmail.com');
   const [smtpPass, setSmtpPass] = useState('');
-  const [smtpFrom, setSmtpFrom] = useState('');
+  const [smtpFrom, setSmtpFrom] = useState('"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>');
   const [smtpTestTo, setSmtpTestTo] = useState('');
   const [savingSmtp, setSavingSmtp] = useState(false);
 
