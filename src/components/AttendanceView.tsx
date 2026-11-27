@@ -79,9 +79,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     isManager ? 'teamGrid' : 'myLog'
   );
   const [selectedMonth, setSelectedMonth] = useState<string>(bdToday.slice(0, 7)); // YYYY-MM
+  const [myFromDate, setMyFromDate] = useState<string>(`${bdToday.slice(0, 7)}-01`);
+  const [myToDate, setMyToDate] = useState<string>(bdToday);
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [viewEmpId, setViewEmpId] = useState<string>('all');
   const [selectedDayDetail, setSelectedDayDetail] = useState<AttendanceRecord | null>(null);
 
   // Date Range state for Team Summary Grid (from date - to date)
@@ -109,22 +110,32 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return locale === 'bn' ? `${bnMonths[idx]} ${toBanglaDigits(y)}` : `${enMonths[idx]} ${y}`;
   };
 
-  // Filter logs for personal log (for Admin/HR if personal logs are empty, show all monthly ZKTeco logs)
-  const personalMonthLogs = attendanceLogs
-    .filter(l => (viewEmpId === 'all' ? true : l.empId === viewEmpId) && l.month === selectedMonth)
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const allMonthLogs = attendanceLogs
-    .filter(l => l.month === selectedMonth)
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const myLogs =
-    personalMonthLogs.length > 0
-      ? personalMonthLogs
-      : allMonthLogs.length > 0
-      ? allMonthLogs
-      : attendanceLogs;
+  // Strictly filter logs for ONLY the logged-in user (currentEmpId / their deviceCode)
+  const currentEmpProfile = useMemo(
+    () => employees.find(e => e.empId === currentEmpId),
+    [employees, currentEmpId]
+  );
 
-  // Today log
-  const todayRecord = myLogs.find(l => l.dateKey === bdToday) || myLogs[0];
+  const myAllLogs = useMemo(() => {
+    return attendanceLogs
+      .filter(
+        l =>
+          l.empId === currentEmpId ||
+          (currentEmpProfile?.deviceCode && l.empId === currentEmpProfile.deviceCode)
+      )
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  }, [attendanceLogs, currentEmpId, currentEmpProfile]);
+
+  const myLogs = useMemo(() => {
+    return myAllLogs.filter(l => {
+      if (myFromDate && l.dateKey < myFromDate) return false;
+      if (myToDate && l.dateKey > myToDate) return false;
+      return true;
+    });
+  }, [myAllLogs, myFromDate, myToDate]);
+
+  // Today log strictly for the logged-in user
+  const todayRecord = myAllLogs.find(l => l.dateKey === bdToday) || null;
 
   // Include all employees from Supabase, plus any employee who made a biometric punch
   const allDisplayEmployees = useMemo(() => {
@@ -388,25 +399,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           )}
         </div>
 
-        {/* Employee Selector (for Admins/Managers) & Month Navigator */}
+        {/* Month Navigator (kept for reference on non-date-range tabs) */}
         <div className="flex items-center gap-2 flex-wrap">
-          {isManager && subTab === 'myLog' && (
-            <select
-              value={viewEmpId}
-              onChange={e => setViewEmpId(e.target.value)}
-              className="bg-white px-3 py-1.5 rounded-xl border border-[#EDE4DC] text-xs font-bold text-[#2A1A1B] shadow-xs"
-            >
-              <option value="all">
-                {locale === 'bn' ? 'সকল কর্মীর হাজিরা লগ (All Logs)' : 'All Employees Logs'}
-              </option>
-              {employees.map(e => (
-                <option key={e.empId} value={e.empId}>
-                  #{e.empId} — {e.nameBn || e.nameEn} ({e.employment.sectionName || e.employment.deptName})
-                </option>
-              ))}
-            </select>
-          )}
-
           <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#EDE4DC] text-xs font-semibold text-[#2A1A1B]">
             <button type="button" onClick={() => shiftMonth(-1)} className="p-1 hover:bg-gray-100 rounded-lg">
               <ChevronLeft className="w-4 h-4 text-[#8C7B7C]" />
@@ -419,32 +413,34 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         </div>
       </div>
 
-      {/* SUBTAB 1: MY LOG */}
+      {/* SUBTAB 1: MY LOG (STRICTLY LOGGED-IN USER ONLY) */}
       {subTab === 'myLog' && (
         <div className="space-y-6">
-          {/* Today Check-in Hero Status Card */}
-          {todayRecord && (
-            <div className="bg-gradient-to-r from-[#000000] via-[#141414] to-[#2A0A0C] text-white p-6 rounded-3xl border border-[#2B2B2B] shadow-xl relative overflow-hidden">
-              <div className="absolute right-0 top-0 w-64 h-64 bg-[#EC1C24]/10 rounded-full blur-3xl pointer-events-none" />
+          {/* Today Check-in Hero Status Card (Always Visible for Logged-in User) */}
+          <div className="bg-gradient-to-r from-[#000000] via-[#141414] to-[#2A0A0C] text-white p-6 rounded-3xl border border-[#2B2B2B] shadow-xl relative overflow-hidden">
+            <div className="absolute right-0 top-0 w-64 h-64 bg-[#EC1C24]/10 rounded-full blur-3xl pointer-events-none" />
 
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs uppercase font-bold text-white/50 tracking-wider">
-                    {locale === 'bn' ? 'আজকের উপস্থিতি কার্ড' : 'TODAY CHECK-IN STATUS'}
-                  </div>
-                  <h3 className="text-2xl font-bold mt-1">
-                    {formatLocalizedDate(todayRecord.dateKey, locale)}
-                  </h3>
-                  <div className="text-xs text-white/70 mt-1">
-                    {locale === 'bn'
-                      ? 'শিফট: জেনারেল (০৮:০০ - ১৭:০০) · ১০ মিনিট গ্রেস'
-                      : 'Shift: General (08:00 - 17:00) · 10 min grace period'}
-                  </div>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <div className="text-xs uppercase font-bold text-white/50 tracking-wider">
+                  {locale === 'bn'
+                    ? `আজকের উপস্থিতি কার্ড · আইডি #${currentEmpId}`
+                    : `TODAY CHECK-IN STATUS · ID #${currentEmpId}`}
                 </div>
+                <h3 className="text-2xl font-bold mt-1">
+                  {formatLocalizedDate(bdToday, locale)}
+                </h3>
+                <div className="text-xs text-white/70 mt-1">
+                  {locale === 'bn'
+                    ? 'শিফট: জেনারেল (০৮:০০ - ১৭:০০) · ১০ মিনিট গ্রেস'
+                    : 'Shift: General (08:00 - 17:00) · 10 min grace period'}
+                </div>
+              </div>
 
-                {/* Status Indicator & Action */}
-                <div className="flex flex-wrap items-center gap-3">
-                  {todayRecord.isLate && !todayRecord.adjusted ? (
+              {/* Status Indicator & Action */}
+              <div className="flex flex-wrap items-center gap-3">
+                {todayRecord ? (
+                  todayRecord.isLate && !todayRecord.adjusted ? (
                     <div className="flex items-center gap-2 bg-[#FDE8E9] text-[#EC1C24] px-4 py-2 rounded-2xl font-bold text-xs border border-[#EC1C24]/30 animate-pulse">
                       <AlertCircle className="w-4 h-4" />
                       <span>
@@ -453,64 +449,166 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           : `Late Check-In (${todayRecord.lateMinutes} min)`}
                       </span>
                     </div>
-                  ) : todayRecord.status === 'present' ? (
+                  ) : todayRecord.status === 'present' || todayRecord.inAt ? (
                     <div className="flex items-center gap-2 bg-[#E7F6EC] text-[#15803D] px-4 py-2 rounded-2xl font-bold text-xs border border-[#15803D]/30">
                       <CheckCircle className="w-4 h-4" />
                       <span>{locale === 'bn' ? 'সময়মত উপস্থিত' : 'Present & On-Time'}</span>
                     </div>
-                  ) : null}
+                  ) : null
+                ) : (
+                  <div className="flex items-center gap-2 bg-white/10 text-white/80 px-4 py-2 rounded-2xl font-bold text-xs border border-white/15">
+                    <Clock className="w-4 h-4 text-amber-400" />
+                    <span>{locale === 'bn' ? 'আজকের পাঞ্চ এখনো পাওয়া যায়নি' : 'No Punch Recorded Today'}</span>
+                  </div>
+                )}
 
-                  {todayRecord.isLate && !todayRecord.adjusted && (
-                    <button
-                      onClick={() => onRequestAdjustment(todayRecord)}
-                      className="px-4 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-[#EC1C24]/30 flex items-center gap-1.5"
-                    >
-                      <FileEdit className="w-3.5 h-3.5" />
-                      <span>{locale === 'bn' ? 'দেরি প্রত্যাহারের আবেদন' : 'Request Adjustment'}</span>
-                    </button>
-                  )}
+                {todayRecord && todayRecord.isLate && !todayRecord.adjusted && (
+                  <button
+                    onClick={() => onRequestAdjustment(todayRecord)}
+                    className="px-4 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-[#EC1C24]/30 flex items-center gap-1.5"
+                  >
+                    <FileEdit className="w-3.5 h-3.5" />
+                    <span>{locale === 'bn' ? 'দেরি প্রত্যাহারের আবেদন' : 'Request Adjustment'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Punch Stats: IN, OUT, LATE, Worked Hours, OT */}
+            <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
+              <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                <div className="text-white/50">{locale === 'bn' ? 'প্রথম ইন পাঞ্চ (IN)' : 'First IN Punch'}</div>
+                <div className="text-lg font-bold text-emerald-400 mt-1 font-mono">
+                  {todayRecord?.inAt || '--:--'}
                 </div>
               </div>
-
-              {/* Punch Stats */}
-              <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
-                  <div className="text-white/50">{locale === 'bn' ? 'প্রথম ইন পাঞ্চ' : 'First IN Punch'}</div>
-                  <div className="text-lg font-bold text-white mt-1">
-                    {todayRecord.inAt || '--:--'}
-                  </div>
+              <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                <div className="text-white/50">{locale === 'bn' ? 'শেষ আউট পাঞ্চ (OUT)' : 'Last OUT Punch'}</div>
+                <div className="text-lg font-bold text-white mt-1 font-mono">
+                  {todayRecord?.outAt || (todayRecord?.inAt ? (locale === 'bn' ? 'চলমান' : 'Active') : '--:--')}
                 </div>
-                <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
-                  <div className="text-white/50">{locale === 'bn' ? 'শেষ আউট পাঞ্চ' : 'Last OUT Punch'}</div>
-                  <div className="text-lg font-bold text-white mt-1">
-                    {todayRecord.outAt || (locale === 'bn' ? 'চলমান' : 'Active Shift')}
-                  </div>
+              </div>
+              <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                <div className="text-white/50">{locale === 'bn' ? 'দেরি (Late)' : 'Late'}</div>
+                <div
+                  className={`text-lg font-bold mt-1 ${
+                    todayRecord?.isLate && !todayRecord?.adjusted ? 'text-[#EC1C24]' : 'text-emerald-400'
+                  }`}
+                >
+                  {todayRecord?.isLate && !todayRecord?.adjusted
+                    ? locale === 'bn'
+                      ? `${toBanglaDigits(todayRecord.lateMinutes)} মিনিট`
+                      : `${todayRecord.lateMinutes} min`
+                    : locale === 'bn'
+                    ? '০ মিনিট'
+                    : '0 min'}
                 </div>
-                <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
-                  <div className="text-white/50">{locale === 'bn' ? 'মোট কাজের সময়' : 'Worked Hours'}</div>
-                  <div className="text-lg font-bold text-white mt-1">
-                    {Math.floor(todayRecord.workedMinutes / 60)}h {todayRecord.workedMinutes % 60}m
-                  </div>
+              </div>
+              <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                <div className="text-white/50">{locale === 'bn' ? 'মোট কাজের সময়' : 'Worked Hours'}</div>
+                <div className="text-lg font-bold text-white mt-1">
+                  {todayRecord ? `${Math.floor(todayRecord.workedMinutes / 60)}h ${todayRecord.workedMinutes % 60}m` : '0h 0m'}
                 </div>
-                <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
-                  <div className="text-white/50">{locale === 'bn' ? 'ওভারটাইম' : 'Overtime'}</div>
-                  <div className="text-lg font-bold text-[#FF6B57] mt-1">
-                    {todayRecord.otMinutes} {locale === 'bn' ? 'মিনিট' : 'min'}
-                  </div>
+              </div>
+              <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+                <div className="text-white/50">{locale === 'bn' ? 'ওভারটাইম' : 'Overtime'}</div>
+                <div className="text-lg font-bold text-[#FF6B57] mt-1">
+                  {todayRecord?.otMinutes || 0} {locale === 'bn' ? 'মিনিট' : 'min'}
                 </div>
               </div>
             </div>
-          )}
+          </div>
 
-          {/* Historical Log Table */}
+          {/* Historical Log Table with Date Range Filter */}
           <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-[#EDE4DC] flex items-center justify-between">
-              <h4 className="text-sm font-bold text-[#2A1A1B]">
-                {locale === 'bn' ? 'দৈনিক হাজিরা ইতিহাস' : 'Daily Punch History'}
-              </h4>
-              <span className="text-xs text-[#8C7B7C]">
-                {locale === 'bn' ? 'সর্বশেষ ৭ কার্যদিবস' : 'Last 7 recorded days'}
-              </span>
+            <div className="p-4 border-b border-[#EDE4DC] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-[#2A1A1B]">
+                  {locale === 'bn'
+                    ? `আমার দৈনিক হাজিরা ইতিহাস (আইডি #${currentEmpId})`
+                    : `My Daily Punch History (ID #${currentEmpId})`}
+                </h4>
+                <span className="text-xs text-[#8C7B7C]">
+                  {locale === 'bn'
+                    ? `মোট ${toBanglaDigits(myLogs.length)} দিনের রেকর্ড পাওয়া গেছে`
+                    : `${myLogs.length} records found in selected range`}
+                </span>
+              </div>
+
+              {/* Date Range Filter for My Log */}
+              <div className="flex flex-wrap items-center gap-2 bg-[#FAF6F2] p-1.5 rounded-2xl border border-[#EDE4DC]">
+                <div className="flex items-center gap-1.5 text-xs text-[#78686A] font-bold pl-2">
+                  <Calendar className="w-3.5 h-3.5 text-[#EC1C24]" />
+                  <span>{locale === 'bn' ? 'তারিখ:' : 'Date:'}</span>
+                </div>
+                <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-[#EDE4DC]">
+                  <span className="text-[10px] font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শুরু' : 'From'}</span>
+                  <input
+                    type="date"
+                    value={myFromDate}
+                    max={myToDate || bdToday}
+                    onChange={e => setMyFromDate(e.target.value)}
+                    className="text-xs font-semibold text-[#2A1A1B] bg-transparent focus:outline-none cursor-pointer"
+                  />
+                </div>
+                <span className="text-xs text-[#8C7B7C] font-bold">—</span>
+                <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-[#EDE4DC]">
+                  <span className="text-[10px] font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শেষ' : 'To'}</span>
+                  <input
+                    type="date"
+                    value={myToDate}
+                    min={myFromDate}
+                    max={bdToday}
+                    onChange={e => setMyToDate(e.target.value)}
+                    className="text-xs font-semibold text-[#2A1A1B] bg-transparent focus:outline-none cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1 border-l border-[#EDE4DC] pl-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyFromDate(bdToday);
+                      setMyToDate(bdToday);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                      myFromDate === bdToday && myToDate === bdToday
+                        ? 'bg-[#EC1C24] text-white'
+                        : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'আজ' : 'Today'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyFromDate(getDateDaysAgo(6));
+                      setMyToDate(bdToday);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                      myFromDate === getDateDaysAgo(6) && myToDate === bdToday
+                        ? 'bg-[#EC1C24] text-white'
+                        : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                    }`}
+                  >
+                    {locale === 'bn' ? '৭ দিন' : '7D'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyFromDate(`${bdToday.slice(0, 7)}-01`);
+                      setMyToDate(bdToday);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                      myFromDate === `${bdToday.slice(0, 7)}-01` && myToDate === bdToday
+                        ? 'bg-[#EC1C24] text-white'
+                        : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'চলতি মাস' : 'Month'}
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -541,11 +639,6 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         <tr key={rec.id} className="hover:bg-[#FBF6F2]/60 transition">
                           <td className="p-3.5 font-bold text-[#2A1A1B]">
                             <div>{formatLocalizedDate(rec.dateKey, locale)}</div>
-                            {viewEmpId === 'all' && (
-                              <div className="text-[10px] text-[#8C7B7C] font-normal">
-                                #{rec.empId} — {rec.empName}
-                              </div>
-                            )}
                           </td>
                           <td className="p-3.5 text-[#8C7B7C] uppercase">{rec.shiftId}</td>
                           <td className="p-3.5 font-semibold text-[#2A1A1B]">{rec.inAt || '-'}</td>
@@ -896,25 +989,35 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                             {record ? (
                               record.status === 'present' || record.inAt ? (
                                 record.isLate && !record.adjusted ? (
-                                  <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold p-1.5 rounded-lg border border-[#EC1C24]/30 shadow-2xs">
-                                    <div className="font-mono text-[10.5px]">
-                                      {record.inAt || '--:--'} - {record.outAt || '--:--'}
+                                  <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold p-1.5 rounded-lg border border-[#EC1C24]/30 shadow-2xs space-y-0.5 text-left">
+                                    <div className="font-mono text-[10px] flex justify-between gap-1">
+                                      <span className="text-[#8C7B7C]">IN:</span>
+                                      <span>{record.inAt || '--:--'}</span>
                                     </div>
-                                    <div className="text-[9px] flex items-center justify-center gap-1 font-semibold text-[#EC1C24] mt-0.5">
+                                    <div className="font-mono text-[10px] flex justify-between gap-1">
+                                      <span className="text-[#8C7B7C]">OUT:</span>
+                                      <span>{record.outAt || '--:--'}</span>
+                                    </div>
+                                    <div className="text-[9px] flex items-center justify-center gap-1 font-extrabold text-[#EC1C24] bg-white/70 rounded px-1 py-0.5">
                                       <span className="w-1.5 h-1.5 rounded-full bg-[#EC1C24]" />
                                       {locale === 'bn'
-                                        ? `দেরি ${toBanglaDigits(record.lateMinutes || 0)} মি.`
-                                        : `Late ${record.lateMinutes}m`}
+                                        ? `লেট: ${toBanglaDigits(record.lateMinutes || 0)} মি.`
+                                        : `Late: ${record.lateMinutes}m`}
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="bg-[#E7F6EC] text-[#15803D] font-semibold p-1.5 rounded-lg border border-[#15803D]/20 shadow-2xs">
-                                    <div className="font-mono text-[10.5px] font-bold">
-                                      {record.inAt || '--:--'} - {record.outAt || '--:--'}
+                                  <div className="bg-[#E7F6EC] text-[#15803D] font-semibold p-1.5 rounded-lg border border-[#15803D]/20 shadow-2xs space-y-0.5 text-left">
+                                    <div className="font-mono text-[10px] font-bold flex justify-between gap-1">
+                                      <span className="text-[#15803D]/70">IN:</span>
+                                      <span>{record.inAt || '--:--'}</span>
                                     </div>
-                                    <div className="text-[9px] flex items-center justify-center gap-1 text-[#15803D] mt-0.5">
+                                    <div className="font-mono text-[10px] font-bold flex justify-between gap-1">
+                                      <span className="text-[#15803D]/70">OUT:</span>
+                                      <span>{record.outAt || '--:--'}</span>
+                                    </div>
+                                    <div className="text-[9px] flex items-center justify-center gap-1 text-[#15803D] bg-white/70 rounded px-1 py-0.5 font-bold">
                                       <span className="w-1.5 h-1.5 rounded-full bg-[#15803D]" />
-                                      {locale === 'bn' ? 'উপস্থিত' : 'Present'}
+                                      {locale === 'bn' ? 'লেট: ০ মি.' : 'Late: 0m'}
                                     </div>
                                   </div>
                                 )
