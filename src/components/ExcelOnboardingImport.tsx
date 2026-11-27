@@ -5,8 +5,10 @@
  * Charu Ceramic Industries Ltd — Excel Onboarding Importer ("Punch ok.xlsx" format)
  * Features:
  * - Parses multi-sheet Excel workbooks (.xlsx / .xls) grouped by Department/Sheet
- * - Converts Excel serial dates (Joining, Confirm Date, DOB) to YYYY-MM-DD
- * - Maps Sheet/Department names to official Charu Factory Sections
+ * - Detects ALL columns: SL NO, Register SL No, ID, Name, Designation, Joining, Tenure,
+ *   Confirm Date, DOB, Age, Confirm Status, Mobile NO, Blood Group, District, Remarks, Education, NID, BC
+ * - Detects Excel cell & row fill colors (highlights) so highlighted rows/cells can be viewed & filtered
+ * - Maps District to 64 Bangladesh Districts & Sheet/Department to official Charu Factory Sections
  * - "Auto-Fill CV Form" per row to populate CharuCvOnboardingForm text boxes
  * - "Bulk Import Selected / Sheet" to create/update employees directly in Supabase
  */
@@ -20,12 +22,12 @@ import {
   CheckCircle2,
   ArrowRightCircle,
   Users,
-  Check,
-  AlertCircle,
   Fingerprint,
+  Highlighter,
 } from 'lucide-react';
 import { Employee, LeaveBalance, Locale } from '../types';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { BANGLADESH_DISTRICTS } from '../data/districts';
 
 export interface ImportedExcelEmployee {
   uid: string;
@@ -40,11 +42,23 @@ export interface ImportedExcelEmployee {
   nameEn: string;
   designation: string;
   joinDate: string;
+  tenure: string;
   confirmDate: string | null;
   dob: string;
+  age: string;
+  confirmStatus: string;
   phone: string;
   bloodGroup: string;
+  districtRaw: string;
+  districtId: string;
+  divisionId: string;
+  remarks: string;
+  education: string;
+  nid: string;
+  bc: string;
   salaryType: 'HO' | 'Cash';
+  rowHighlightColor: string | null;
+  cellColors: Record<string, string>;
 }
 
 interface ExcelOnboardingImportProps {
@@ -94,6 +108,34 @@ function mapDeptToSection(rawDept: string, sheetName: string): { nameEn: string;
   return { nameEn: 'Common', id: 'common' };
 }
 
+function matchDistrict(rawDistrict: string): { districtId: string; divisionId: string } {
+  const clean = rawDistrict.trim().toLowerCase();
+  if (!clean) return { districtId: 'habiganj', divisionId: 'sylhet' };
+  const found = BANGLADESH_DISTRICTS.find(
+    d =>
+      d.id.toLowerCase() === clean ||
+      d.nameEn.toLowerCase() === clean ||
+      d.nameBn === rawDistrict.trim() ||
+      d.nameEn.toLowerCase().includes(clean) ||
+      clean.includes(d.nameEn.toLowerCase())
+  );
+  if (found) return { districtId: found.id, divisionId: found.divisionId };
+  return { districtId: 'habiganj', divisionId: 'sylhet' };
+}
+
+function extractCellHexColor(cell: XLSX.CellObject | undefined): string | null {
+  if (!cell || !cell.s) return null;
+  const style = cell.s as any;
+  if (style.patternType === 'none') return null;
+  const rgb: string | undefined = style.fgColor?.rgb || style.bgColor?.rgb;
+  if (!rgb || typeof rgb !== 'string') return null;
+  const clean = rgb.length === 8 ? rgb.slice(2) : rgb;
+  if (/^[0-9A-Fa-f]{6}$/.test(clean) && clean.toUpperCase() !== 'FFFFFF' && clean.toUpperCase() !== '000000') {
+    return `#${clean}`;
+  }
+  return null;
+}
+
 export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
   employees,
   locale,
@@ -105,6 +147,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
   const [rows, setRows] = useState<ImportedExcelEmployee[]>([]);
   const [activeSheet, setActiveSheet] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [onlyHighlighted, setOnlyHighlighted] = useState<boolean>(false);
   const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
   const [defaultSalaryType, setDefaultSalaryType] = useState<'HO' | 'Cash'>('HO');
   const [importMsg, setImportMsg] = useState<string | null>(null);
@@ -118,7 +161,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     setImportMsg(null);
 
     const buffer = await file.arrayBuffer();
-    const wb = XLSX.read(buffer, { type: 'array' });
+    const wb = XLSX.read(buffer, { type: 'array', cellStyles: true });
     const parsed: ImportedExcelEmployee[] = [];
 
     wb.SheetNames.forEach(sheetName => {
@@ -126,11 +169,10 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' });
       if (aoa.length < 4) return;
 
-      // Detect department line (e.g., "Department : Common")
       let departmentRaw = sheetName;
       let headerIdx = -1;
 
-      for (let i = 0; i < Math.min(10, aoa.length); i++) {
+      for (let i = 0; i < Math.min(12, aoa.length); i++) {
         const lineText = aoa[i].map(c => String(c || '').trim()).join(' ');
         const deptMatch = lineText.match(/Department\s*:\s*(.+)/i);
         if (deptMatch && deptMatch[1]) {
@@ -157,10 +199,18 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       const colName = findCol([h => h.includes('name of employee') || h === 'name'], 3);
       const colDesig = findCol([h => h.includes('designation')], 4);
       const colJoin = findCol([h => h.includes('joining') || h === 'doj'], 5);
+      const colTenure = findCol([h => h.includes('tenure')], 7);
       const colConfirm = findCol([h => h.includes('confirm date')], 8);
       const colDob = findCol([h => h === 'dob' || h.includes('birth')], 9);
+      const colAge = findCol([h => h === 'age'], 11);
+      const colConfirmStatus = findCol([h => h.includes('confirm status')], 12);
       const colMobile = findCol([h => h.includes('mobile') || h.includes('phone')], 13);
       const colBlood = findCol([h => h.includes('blood')], 14);
+      const colDistrict = findCol([h => h.includes('district')], 15);
+      const colRemarks = findCol([h => h.includes('remark')], 16);
+      const colEducation = findCol([h => h.includes('education')], 17);
+      const colNid = findCol([h => h === 'nid' || h.includes('national id')], 18);
+      const colBc = findCol([h => h === 'bc' || h.includes('birth cert')], 19);
 
       const { nameEn: mappedSection, id: mappedSectionId } = mapDeptToSection(departmentRaw, sheetName);
 
@@ -171,7 +221,38 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         if (!rawName && !rawId) continue;
         if (rawName.toLowerCase().includes('total')) continue;
 
+        // Detect fill colors across all cells in this Excel row
+        const cellColors: Record<string, string> = {};
+        let rowHighlightColor: string | null = null;
+        const colorMap: Array<[string, number]> = [
+          ['id', colId],
+          ['name', colName],
+          ['designation', colDesig],
+          ['joining', colJoin],
+          ['confirmDate', colConfirm],
+          ['dob', colDob],
+          ['mobile', colMobile],
+          ['blood', colBlood],
+          ['district', colDistrict],
+          ['education', colEducation],
+          ['nid', colNid],
+          ['bc', colBc],
+        ];
+        for (const [key, cIdx] of colorMap) {
+          if (cIdx >= 0) {
+            const addr = XLSX.utils.encode_cell({ r, c: cIdx });
+            const hex = extractCellHexColor(ws[addr]);
+            if (hex) {
+              cellColors[key] = hex;
+              if (!rowHighlightColor) rowHighlightColor = hex;
+            }
+          }
+        }
+
         const cleanId = rawId || `EMP-${parsed.length + 1001}`;
+        const districtRaw = String(row[colDistrict] || '').trim();
+        const { districtId, divisionId } = matchDistrict(districtRaw);
+
         parsed.push({
           uid: `${sheetName}__${r}__${cleanId}`,
           sheetName,
@@ -185,17 +266,30 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           nameEn: rawName || `Employee ${cleanId}`,
           designation: String(row[colDesig] || '').trim() || 'Operator',
           joinDate: excelSerialToIso(row[colJoin], new Date().toISOString().slice(0, 10)),
+          tenure: String(row[colTenure] || '').trim(),
           confirmDate: excelSerialToIso(row[colConfirm], '') || null,
           dob: excelSerialToIso(row[colDob], '1995-01-01'),
+          age: String(row[colAge] || '').trim(),
+          confirmStatus: String(row[colConfirmStatus] || '').trim(),
           phone: String(row[colMobile] || '').trim(),
           bloodGroup: String(row[colBlood] || '').trim() || 'B+',
+          districtRaw,
+          districtId,
+          divisionId,
+          remarks: String(row[colRemarks] || '').trim(),
+          education: String(row[colEducation] || '').trim(),
+          nid: String(row[colNid] || '').trim(),
+          bc: String(row[colBc] || '').trim(),
           salaryType: defaultSalaryType,
+          rowHighlightColor,
+          cellColors,
         });
       }
     });
 
     setRows(parsed);
     setActiveSheet('ALL');
+    setOnlyHighlighted(false);
     setSelectedUids(new Set(parsed.map(p => p.uid)));
   };
 
@@ -205,17 +299,20 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
   }, [rows]);
 
+  const highlightedCount = useMemo(() => rows.filter(r => Boolean(r.rowHighlightColor)).length, [rows]);
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter(r => {
       if (activeSheet !== 'ALL' && r.sheetName !== activeSheet) return false;
+      if (onlyHighlighted && !r.rowHighlightColor) return false;
       if (q) {
-        const hay = `${r.empId} ${r.deviceCode} ${r.nameEn} ${r.designation} ${r.mappedSection} ${r.phone} ${r.sheetName}`.toLowerCase();
+        const hay = `${r.empId} ${r.deviceCode} ${r.nameEn} ${r.designation} ${r.mappedSection} ${r.phone} ${r.districtRaw} ${r.nid} ${r.bc} ${r.education} ${r.sheetName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [rows, activeSheet, searchQuery]);
+  }, [rows, activeSheet, onlyHighlighted, searchQuery]);
 
   const toggleSelect = (uid: string) => {
     setSelectedUids(prev => {
@@ -252,6 +349,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
 
     targets.forEach(r => {
       const secObj = CHARU_FACTORY_SECTIONS.find(s => s.id === r.mappedSectionId);
+      const idNum = r.nid || r.bc || '';
       const emp: Employee = {
         empId: r.empId,
         deviceCode: r.deviceCode,
@@ -262,10 +360,20 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         dob: r.dob || '1995-01-01',
         phone: r.phone,
         workEmail: `emp${r.empId}@charuceramic.com`,
-        homeDistrictId: 'habiganj',
+        homeDistrictId: r.districtId,
         address: {
-          present: { divisionId: 'sylhet', districtId: 'habiganj', upazila: '', details: '' },
-          permanent: { divisionId: 'sylhet', districtId: 'habiganj', upazila: '', details: '' },
+          present: {
+            divisionId: r.divisionId,
+            districtId: r.districtId,
+            upazila: '',
+            details: r.districtRaw ? `জেলা: ${r.districtRaw}` : '',
+          },
+          permanent: {
+            divisionId: r.divisionId,
+            districtId: r.districtId,
+            upazila: '',
+            details: r.districtRaw ? `জেলা: ${r.districtRaw}` : '',
+          },
         },
         employment: {
           joinDate: r.joinDate,
@@ -287,8 +395,11 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           weeklyOff: { mode: 'weekday', weekday: 5 },
         },
         status: 'active',
+        idDocType: r.nid ? 'nid' : r.bc ? 'brn' : 'nid',
+        nidOrBrn: idNum,
+        educationBn: r.education || undefined,
         privateInfo: {
-          nid: '',
+          nid: idNum,
           bloodGroup: r.bloodGroup || 'B+',
           bank: {
             bankName: 'Dutch-Bangla Bank PLC',
@@ -324,8 +435,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     onBulkImportEmployees(newEmployees, newBalances);
     setImportMsg(
       locale === 'bn'
-        ? `${newEmployees.length} জন কর্মী সফলভাবে ডাটাবেজে ইমপোর্ট হয়েছে! এখন Master Directory থেকে বায়োমেট্রিক পিন/আইডি দিয়ে ছবি ও তথ্য এডিট করতে পারবেন।`
-        : `Successfully imported ${newEmployees.length} employees! You can now edit their photos & details individually by Biometric PIN in Master Directory.`
+        ? `${newEmployees.length} জন কর্মী (জেলা, শিক্ষা, NID/BC সহ) সফলভাবে ইমপোর্ট হয়েছে! এখন Master Directory থেকে বায়োমেট্রিক পিন/আইডি দিয়ে ছবি ও তথ্য এডিট করতে পারবেন।`
+        : `Successfully imported ${newEmployees.length} employees with District, Education & NID/BC! Edit photos individually by Biometric PIN in Master Directory.`
     );
   };
 
@@ -344,8 +455,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           </h2>
           <p className="text-xs font-semibold text-slate-600 mt-1">
             {locale === 'bn'
-              ? 'Punch ok.xlsx বা ডিপার্টমেন্টভিত্তিক এক্সেল আপলোড করুন — যেকোনো সারির তথ্য CV ফর্মে অটো-ফিল করুন অথবা একসাথে সব ইমপোর্ট করে পরে বায়োমেট্রিক পিন অনুযায়ী ছবি/তথ্য এডিট করুন।'
-              : 'Upload Punch ok.xlsx or any department workbook — auto-fill the CV form row-by-row or bulk import by department and edit photos individually by Biometric PIN.'}
+              ? 'সব কলাম (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) ও হাইলাইট কালার অটো-ডিটেক্ট হবে।'
+              : 'Auto-detects all columns (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) and Excel row/cell highlight colors.'}
           </p>
         </div>
 
@@ -372,7 +483,6 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                 value={defaultSalaryType}
                 onChange={e => setDefaultSalaryType(e.target.value as 'HO' | 'Cash')}
                 className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
-                title="Default Payroll Mode for Bulk Import"
               >
                 <option value="HO">Default: HO (Bank)</option>
                 <option value="Cash">Default: Cash</option>
@@ -410,11 +520,11 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           <FileSpreadsheet className="w-12 h-12 text-slate-400 mx-auto mb-3" />
           <p className="text-sm font-extrabold text-slate-800">
             {locale === 'bn'
-              ? 'Punch ok.xlsx বা যেকোনো এক্সেল ফাইল সিলেক্ট করতে ক্লিক করুন'
-              : 'Click to upload Punch ok.xlsx or your department Excel file'}
+              ? 'Punch ok.xlsx বা হাইলাইট করা এক্সেল ফাইল সিলেক্ট করতে ক্লিক করুন'
+              : 'Click to upload Punch ok.xlsx or your highlighted department Excel file'}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Supports multi-sheet workbooks (Common, Store, Casting, Kiln, Delivery, etc.)
+            Detects all 20 columns (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) + Fill Colors
           </p>
         </div>
       ) : (
@@ -448,17 +558,36 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
             ))}
           </div>
 
-          {/* Search Bar */}
+          {/* Search & Highlight Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder={locale === 'bn' ? 'আইডি, বায়োমেট্রিক পিন, নাম, পদবি...' : 'Search ID, Biometric PIN, Name...'}
-                className="pl-9 pr-4 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 w-64"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder={locale === 'bn' ? 'আইডি, নাম, জেলা, NID, শিক্ষা...' : 'Search ID, Name, District, NID...'}
+                  className="pl-9 pr-4 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 w-64"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setOnlyHighlighted(v => !v)}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
+                  onlyHighlighted
+                    ? 'bg-yellow-300 text-slate-950 border-yellow-500 shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-yellow-50'
+                }`}
+              >
+                <Highlighter className="w-3.5 h-3.5" />
+                <span>
+                  {locale === 'bn'
+                    ? `হাইলাইট সারি (${highlightedCount})`
+                    : `Highlighted Rows (${highlightedCount})`}
+                </span>
+              </button>
             </div>
 
             <div className="text-xs font-bold text-slate-500">
@@ -466,12 +595,12 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
             </div>
           </div>
 
-          {/* Excel Preview Table */}
+          {/* Excel Preview Table with All Columns & Highlight Colors */}
           <div className="overflow-x-auto border border-slate-200 rounded-2xl max-h-[58vh] overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="sticky top-0 bg-slate-100 text-slate-800 font-extrabold border-b border-slate-200 z-10">
+            <table className="w-full text-left text-[11px] border-collapse">
+              <thead className="sticky top-0 bg-slate-100 text-slate-900 font-extrabold border-b border-slate-300 z-10 whitespace-nowrap">
                 <tr>
-                  <th className="p-2.5 text-center">
+                  <th className="p-2 text-center">
                     <input
                       type="checkbox"
                       checked={filteredRows.length > 0 && filteredRows.every(r => selectedUids.has(r.uid))}
@@ -479,23 +608,34 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                       className="cursor-pointer"
                     />
                   </th>
-                  <th className="p-2.5">ID / PIN</th>
-                  <th className="p-2.5">Name</th>
-                  <th className="p-2.5">Designation</th>
-                  <th className="p-2.5">Excel Sheet → Section</th>
-                  <th className="p-2.5">DOJ</th>
-                  <th className="p-2.5">DOB</th>
-                  <th className="p-2.5">Mobile</th>
-                  <th className="p-2.5">Blood</th>
-                  <th className="p-2.5 text-right">Action</th>
+                  <th className="p-2">ID / PIN</th>
+                  <th className="p-2">Name of Employee</th>
+                  <th className="p-2">Designation</th>
+                  <th className="p-2">Section</th>
+                  <th className="p-2">Joining</th>
+                  <th className="p-2">Confirm Date</th>
+                  <th className="p-2">DOB</th>
+                  <th className="p-2">Age</th>
+                  <th className="p-2">Mobile NO</th>
+                  <th className="p-2">Blood</th>
+                  <th className="p-2">District</th>
+                  <th className="p-2">Education</th>
+                  <th className="p-2">NID</th>
+                  <th className="p-2">BC</th>
+                  <th className="p-2">Remarks</th>
+                  <th className="p-2 text-right sticky right-0 bg-slate-100">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-slate-200 whitespace-nowrap">
                 {filteredRows.map(r => {
                   const exists = existingEmpIds.has(r.empId);
                   return (
-                    <tr key={r.uid} className="hover:bg-slate-50">
-                      <td className="p-2.5 text-center">
+                    <tr
+                      key={r.uid}
+                      style={r.rowHighlightColor ? { backgroundColor: `${r.rowHighlightColor}44` } : undefined}
+                      className="hover:bg-slate-50"
+                    >
+                      <td className="p-2 text-center">
                         <input
                           type="checkbox"
                           checked={selectedUids.has(r.uid)}
@@ -503,7 +643,10 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                           className="cursor-pointer"
                         />
                       </td>
-                      <td className="p-2.5 font-mono font-bold text-slate-900">
+                      <td
+                        style={r.cellColors.id ? { backgroundColor: r.cellColors.id } : undefined}
+                        className="p-2 font-mono font-bold text-slate-900"
+                      >
                         <div className="flex items-center gap-1">
                           <Fingerprint className="w-3.5 h-3.5 text-[#EC1C24]" />
                           <span>{r.empId}</span>
@@ -514,21 +657,80 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="p-2.5 font-bold text-slate-900">{r.nameEn}</td>
-                      <td className="p-2.5 text-slate-700">{r.designation}</td>
-                      <td className="p-2.5">
-                        <span className="text-[10px] text-slate-500">{r.sheetName} → </span>
-                        <span className="font-bold text-emerald-800">{r.mappedSection}</span>
+                      <td
+                        style={r.cellColors.name ? { backgroundColor: r.cellColors.name } : undefined}
+                        className="p-2 font-bold text-slate-900"
+                      >
+                        {r.nameEn}
                       </td>
-                      <td className="p-2.5 font-mono text-slate-700">{r.joinDate}</td>
-                      <td className="p-2.5 font-mono text-slate-700">{r.dob}</td>
-                      <td className="p-2.5 font-mono text-slate-700">{r.phone || '-'}</td>
-                      <td className="p-2.5 font-bold text-red-700">{r.bloodGroup}</td>
-                      <td className="p-2.5 text-right">
+                      <td
+                        style={r.cellColors.designation ? { backgroundColor: r.cellColors.designation } : undefined}
+                        className="p-2 text-slate-700"
+                      >
+                        {r.designation}
+                      </td>
+                      <td className="p-2 font-bold text-emerald-800">{r.mappedSection}</td>
+                      <td
+                        style={r.cellColors.joining ? { backgroundColor: r.cellColors.joining } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.joinDate}
+                      </td>
+                      <td
+                        style={r.cellColors.confirmDate ? { backgroundColor: r.cellColors.confirmDate } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.confirmDate || '-'}
+                      </td>
+                      <td
+                        style={r.cellColors.dob ? { backgroundColor: r.cellColors.dob } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.dob}
+                      </td>
+                      <td className="p-2 font-mono text-slate-700">{r.age || '-'}</td>
+                      <td
+                        style={r.cellColors.mobile ? { backgroundColor: r.cellColors.mobile } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.phone || '-'}
+                      </td>
+                      <td
+                        style={r.cellColors.blood ? { backgroundColor: r.cellColors.blood } : undefined}
+                        className="p-2 font-bold text-red-700"
+                      >
+                        {r.bloodGroup}
+                      </td>
+                      <td
+                        style={r.cellColors.district ? { backgroundColor: r.cellColors.district } : undefined}
+                        className="p-2 font-semibold text-slate-800"
+                      >
+                        {r.districtRaw || '-'}
+                      </td>
+                      <td
+                        style={r.cellColors.education ? { backgroundColor: r.cellColors.education } : undefined}
+                        className="p-2 text-slate-700"
+                      >
+                        {r.education || '-'}
+                      </td>
+                      <td
+                        style={r.cellColors.nid ? { backgroundColor: r.cellColors.nid } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.nid || '-'}
+                      </td>
+                      <td
+                        style={r.cellColors.bc ? { backgroundColor: r.cellColors.bc } : undefined}
+                        className="p-2 font-mono text-slate-700"
+                      >
+                        {r.bc || '-'}
+                      </td>
+                      <td className="p-2 text-slate-600">{r.remarks || '-'}</td>
+                      <td className="p-2 text-right sticky right-0 bg-white">
                         <button
                           type="button"
                           onClick={() => onFillCvForm(r)}
-                          className="px-3 py-1.5 bg-amber-400 hover:bg-amber-500 text-[#042F2E] rounded-lg text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 bg-amber-400 hover:bg-amber-500 text-[#042F2E] rounded-lg text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
                         >
                           <ArrowRightCircle className="w-3.5 h-3.5" />
                           <span>{locale === 'bn' ? 'CV ফর্মে লোড' : 'Fill CV Form'}</span>

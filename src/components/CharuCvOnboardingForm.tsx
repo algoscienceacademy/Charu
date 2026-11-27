@@ -212,6 +212,13 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
     if (prefillData.phone) setPhone(prefillData.phone);
     if (prefillData.bloodGroup) setBloodGroup(prefillData.bloodGroup);
     if (prefillData.salaryType) setSalaryType(prefillData.salaryType);
+    if (prefillData.nid || prefillData.bc) setNidNumber(prefillData.nid || prefillData.bc);
+    if (prefillData.education) setEducation(prefillData.education);
+    if (prefillData.districtId) {
+      setPresentDistrict(prefillData.districtId);
+      setPermDistrict(prefillData.districtId);
+    }
+    if (prefillData.age) setManualAge(prefillData.age);
     if (onClearPrefill) onClearPrefill();
   }, [prefillData, onClearPrefill]);
 
