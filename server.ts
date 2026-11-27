@@ -738,11 +738,11 @@ async function startServer() {
       if (res.rows[0]?.value) {
         const v = res.rows[0].value;
         return {
-          host: v.host || process.env.SMTP_HOST || '',
+          host: v.host || process.env.SMTP_HOST || 'smtp.gmail.com',
           port: Number(v.port || process.env.SMTP_PORT || 587),
-          user: v.user || process.env.SMTP_USER || '',
-          pass: v.pass || process.env.SMTP_PASS || '',
-          from: v.from || process.env.SMTP_FROM || '',
+          user: v.user || process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
+          pass: v.pass || process.env.SMTP_PASS || 'vmteqykearbrhupn',
+          from: v.from || process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
         };
       }
     } catch {
@@ -751,7 +751,7 @@ async function startServer() {
     return {
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
       port: Number(process.env.SMTP_PORT || 587),
-      user: process.env.SMTP_USER || 'charuhcm@gmail.com',
+      user: process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
       pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
       from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
     };
@@ -759,7 +759,7 @@ async function startServer() {
 
   async function dispatchCharuEmail(toEmail: string, subject: string, html: string, text: string) {
     const cfg = await getSmtpConfig();
-    if (!cfg.host || !cfg.user || !cfg.pass) {
+    if (!cfg.host || !cfg.pass) {
       return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
     }
     const recipients = String(toEmail || '')
@@ -769,20 +769,26 @@ async function startServer() {
     if (recipients.length === 0) {
       return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
     }
+
+    const authUser =
+      cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
+        ? 'sshahrearhossain@gmail.com'
+        : cfg.user;
+
     const transporter = nodemailer.createTransport({
       host: cfg.host,
       port: cfg.port,
       secure: cfg.port === 465,
-      auth: { user: cfg.user, pass: cfg.pass },
+      auth: { user: authUser, pass: cfg.pass },
     });
     const cleanFrom =
       cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')
         ? `"${cfg.from.split('<')[0].trim()}" <${cfg.from.split('<')[1]}`
-        : cfg.from || `"Charu Ceramic Industries Ltd." <${cfg.user}>`;
+        : cfg.from || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>';
 
     const info = await transporter.sendMail({
       from: cleanFrom,
-      replyTo: cfg.user,
+      replyTo: 'charuhcm@gmail.com',
       to: recipients.join(', '),
       subject,
       text,

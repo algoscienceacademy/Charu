@@ -26,11 +26,11 @@ async function getSmtpConfig() {
     if (res.rows[0]?.value) {
       const v = res.rows[0].value;
       return {
-        host: v.host || process.env.SMTP_HOST || '',
+        host: v.host || process.env.SMTP_HOST || 'smtp.gmail.com',
         port: Number(v.port || process.env.SMTP_PORT || 587),
-        user: v.user || process.env.SMTP_USER || '',
-        pass: v.pass || process.env.SMTP_PASS || '',
-        from: v.from || process.env.SMTP_FROM || '',
+        user: v.user || process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
+        pass: v.pass || process.env.SMTP_PASS || 'vmteqykearbrhupn',
+        from: v.from || process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
       };
     }
   } catch {
@@ -39,7 +39,7 @@ async function getSmtpConfig() {
   return {
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: Number(process.env.SMTP_PORT || 587),
-    user: process.env.SMTP_USER || 'charuhcm@gmail.com',
+    user: process.env.SMTP_USER || 'sshahrearhossain@gmail.com',
     pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
     from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
   };
@@ -47,7 +47,7 @@ async function getSmtpConfig() {
 
 async function dispatchCharuEmail(toEmail: string, subject: string, html: string, text: string) {
   const cfg = await getSmtpConfig();
-  if (!cfg.host || !cfg.user || !cfg.pass) {
+  if (!cfg.host || !cfg.pass) {
     return { sent: false, reason: 'SMTP_NOT_CONFIGURED' };
   }
   const recipients = String(toEmail || '')
@@ -57,20 +57,28 @@ async function dispatchCharuEmail(toEmail: string, subject: string, html: string
   if (recipients.length === 0) {
     return { sent: false, reason: 'NO_VALID_RECIPIENT_EMAIL' };
   }
+
+  // If using default Google App password, Gmail requires authentication as the account that created it
+  const authUser =
+    cfg.pass === 'vmteqykearbrhupn' || !cfg.user || (cfg.user === 'charuhcm@gmail.com' && cfg.pass === 'vmteqykearbrhupn')
+      ? 'sshahrearhossain@gmail.com'
+      : cfg.user;
+
   const transporter = nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.port === 465,
-    auth: { user: cfg.user, pass: cfg.pass },
+    auth: { user: authUser, pass: cfg.pass },
   });
+
   const cleanFrom =
     cfg.from && cfg.from.includes('<') && !cfg.from.startsWith('"')
       ? `"${cfg.from.split('<')[0].trim()}" <${cfg.from.split('<')[1]}`
-      : cfg.from || `"Charu Ceramic Industries Ltd." <${cfg.user}>`;
+      : cfg.from || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>';
 
   const info = await transporter.sendMail({
     from: cleanFrom,
-    replyTo: cfg.user,
+    replyTo: 'charuhcm@gmail.com',
     to: recipients.join(', '),
     subject,
     text,
@@ -100,12 +108,12 @@ function buildCharuCredentialEmail(params: {
 }) {
   const roleMeta =
     params.role === 'superAdmin'
-      ? { title: 'Super Admin', badgeBg: '#EC1C24', badgeText: '#FFFFFF', accessNote: 'Full System Administration, RBAC Control & All Views' }
+      ? { title: 'Super Admin', accessNote: 'Full System Administration, RBAC Control & All Views' }
       : ['hrManager', 'hrExecutive'].includes(params.role)
-        ? { title: 'Admin (HR Management)', badgeBg: '#EC1C24', badgeText: '#FFFFFF', accessNote: 'HR Administration, Onboarding, Approvals & Reports' }
+        ? { title: 'Admin (HR Management)', accessNote: 'HR Administration, Onboarding, Approvals & Reports' }
         : ['hod', 'supervisor'].includes(params.role)
-          ? { title: 'HOD (Head of Department)', badgeBg: '#EA580C', badgeText: '#FFFFFF', accessNote: 'Departmental Supervision, Leave & Late Approvals' }
-          : { title: 'Employee', badgeBg: '#0F172A', badgeText: '#FFFFFF', accessNote: 'Personal Attendance, Leave Requests & Self-Service Portal' };
+          ? { title: 'HOD (Head of Department)', accessNote: 'Departmental Supervision, Leave & Late Approvals' }
+          : { title: 'Employee', accessNote: 'Personal Attendance, Leave Requests & Self-Service Portal' };
 
   const roleTitle = roleMeta.title;
   const subject = `Charu Ceramic Industries Ltd. — Your ${roleTitle} Portal Credentials`;
@@ -129,43 +137,86 @@ function buildCharuCredentialEmail(params: {
   const html = `
     <!DOCTYPE html>
     <html>
-    <body style="margin:0;padding:0;background-color:#F4EFEA;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1F1617;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4EFEA;padding:32px 16px;">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>${subject}</title>
+    </head>
+    <body style="margin:0;padding:0;background-color:#F5EFE9;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;color:#1A1A1A;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F5EFE9;padding:40px 16px;">
         <tr>
           <td align="center">
-            <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #E5DDD5;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;width:100%;background-color:#FFFFFF;border-radius:18px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.06);border:1px solid #ECE4DC;">
               <tr>
-                <td style="background:#0D0D0D;padding:24px 28px;border-bottom:4px solid #EC1C24;">
-                  <div style="display:inline-block;background:#EC1C24;color:#FFFFFF;font-weight:900;font-size:13px;letter-spacing:1.5px;padding:6px 12px;border-radius:8px;">CHARU HR</div>
-                  <h1 style="margin:12px 0 2px;font-size:20px;font-weight:800;color:#FFFFFF;">CHARU CERAMIC INDUSTRIES LTD.</h1>
-                </td>
-              </tr>
-              <tr>
-                <td style="padding:28px 28px 12px;">
-                  <p style="margin:0 0 10px;font-size:15px;">Dear <strong>${params.nameEn}</strong>,</p>
-                  <p style="margin:0 0 18px;font-size:13.5px;color:#4B3F40;">Your Charu HCM account details have been updated:</p>
-                  <span style="display:inline-block;background:${roleMeta.badgeBg};color:${roleMeta.badgeText};font-size:12px;font-weight:800;padding:6px 14px;border-radius:999px;">Role: ${roleTitle}</span>
-                </td>
-              </tr>
-              <tr>
-                <td style="padding:0 28px 20px;">
-                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#FAF7F4;border:1px solid #E8DFD7;border-radius:14px;padding:6px 18px;">
-                    <tr><td style="padding:8px 0;font-size:12px;color:#78686A;">Employee ID</td><td style="padding:8px 0;font-size:13px;font-weight:700;">${params.empId}</td></tr>
-                    <tr><td style="padding:8px 0;font-size:12px;color:#78686A;">Department</td><td style="padding:8px 0;font-size:13px;font-weight:600;">${params.deptNameEn}</td></tr>
-                    <tr><td style="padding:8px 0;font-size:12px;color:#78686A;">Login Email</td><td style="padding:8px 0;font-size:13px;font-weight:700;">${params.loginEmail}</td></tr>
-                    <tr><td style="padding:8px 0;font-size:12px;color:#78686A;">Password</td><td style="padding:8px 0;font-size:13px;font-weight:700;">${params.password}</td></tr>
+                <td style="background-color:#141414;padding:26px 30px;border-bottom:3.5px solid #E50914;">
+                  <table role="presentation" cellspacing="0" cellpadding="0">
+                    <tr>
+                      <td>
+                        <div style="display:inline-block;background-color:#E50914;color:#FFFFFF;font-weight:900;font-size:12px;letter-spacing:1px;padding:6px 14px;border-radius:8px;text-transform:uppercase;">
+                          CHARU HR
+                        </div>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style="padding-top:14px;">
+                        <h1 style="margin:0;font-size:21px;font-weight:900;letter-spacing:0.8px;color:#FFFFFF;text-transform:uppercase;line-height:1.2;">
+                          CHARU CERAMIC INDUSTRIES LTD.
+                        </h1>
+                      </td>
+                    </tr>
                   </table>
                 </td>
               </tr>
               <tr>
-                <td style="padding:4px 28px 26px;">
-                  <a href="${params.portalUrl}" style="display:inline-block;background:#EC1C24;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:13.5px;padding:13px 26px;border-radius:10px;">Sign In to Charu HCM Portal &rarr;</a>
+                <td style="padding:28px 30px 10px;">
+                  <p style="margin:0 0 10px;font-size:16px;color:#1A1A1A;font-weight:400;">
+                    Dear <strong style="font-weight:800;color:#111111;">${params.nameEn}</strong>,
+                  </p>
+                  <p style="margin:0 0 18px;font-size:14px;color:#4A4041;line-height:1.5;">
+                    Your Charu HCM account details have been updated:
+                  </p>
+                  <div style="margin-bottom:20px;">
+                    <span style="display:inline-block;background-color:#E50914;color:#FFFFFF;font-size:12.5px;font-weight:800;letter-spacing:0.3px;padding:6px 18px;border-radius:9999px;">
+                      Role: ${roleTitle}
+                    </span>
+                  </div>
                 </td>
               </tr>
               <tr>
-                <td style="background:#FAF7F4;padding:16px 28px;border-top:1px solid #EDE5DD;">
-                  <p style="margin:0;font-size:11px;color:#9A8C8E;">
-                    Sent from: <strong>charuhcm@gmail.com</strong> • Support: <a href="mailto:charuhcm@gmail.com" style="color:#EC1C24;text-decoration:none;">charuhcm@gmail.com</a> • &copy; ${new Date().getFullYear()} Charu Ceramic Industries Ltd.
+                <td style="padding:0 30px 22px;">
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FAF8F5;border:1px solid #ECE4DC;border-radius:16px;padding:8px 22px;">
+                    <tr>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:12.5px;color:#78686A;width:36%;">Employee ID</td>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:13.5px;font-weight:800;color:#111111;">${params.empId}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:12.5px;color:#78686A;">Department</td>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:13px;font-weight:600;color:#111111;">${params.deptNameEn}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:12.5px;color:#78686A;">Login Email</td>
+                      <td style="padding:10px 0;border-bottom:1px solid #EFE8E1;font-size:13px;font-weight:700;">
+                        <a href="mailto:${params.loginEmail}" style="color:#2563EB;text-decoration:none;">${params.loginEmail}</a>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style="padding:11px 0;font-size:12.5px;color:#78686A;">Password</td>
+                      <td style="padding:11px 0;font-size:14px;font-weight:800;color:#111111;font-family:'Segoe UI',Arial,sans-serif;">${params.password}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:2px 30px 28px;">
+                  <a href="${params.portalUrl}" style="display:inline-block;background-color:#E50914;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:14px;padding:13px 26px;border-radius:10px;box-shadow:0 4px 14px rgba(229,9,20,0.3);">
+                    Sign In to Charu HCM Portal &rarr;
+                  </a>
+                </td>
+              </tr>
+              <tr>
+                <td style="background-color:#FAF8F5;padding:16px 30px;border-top:1px solid #ECE4DC;">
+                  <p style="margin:0;font-size:11px;color:#8C7B7C;line-height:1.5;">
+                    Sent from: <strong style="color:#2A1A1B;">charuhcm@gmail.com</strong> &bull; Support: <a href="mailto:charuhcm@gmail.com" style="color:#E50914;text-decoration:none;font-weight:700;">charuhcm@gmail.com</a> &bull; &copy; ${new Date().getFullYear()} Charu Ceramic Industries Ltd.
                   </p>
                 </td>
               </tr>
