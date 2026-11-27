@@ -132,9 +132,12 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     return [];
   }, [employees, isAdmin, isHod, hodAllowedTokens, currentEmpId]);
 
-  // Tab 1: ID + Section Search for Weekly Off
+  // Tab 1: ID + Section Search for Weekly Off & Date-Wise Roster Summary
   const [searchQuery, setSearchQuery] = useState('');
   const [sectionFilter, setSectionFilter] = useState('all');
+  const [selectedRosterEmpId, setSelectedRosterEmpId] = useState<string>('');
+  const [rosterFromDate, setRosterFromDate] = useState<string>(`${bdToday.slice(0, 7)}-01`);
+  const [rosterToDate, setRosterToDate] = useState<string>(bdToday);
 
   const filteredWeeklyEmployees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -315,20 +318,42 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
         (emp.schedule?.weeklyOff?.customDates || []).filter(d => !d.startsWith(uploadMonth))
       );
 
+      const dayOffWeekdays: number[] = [];
       Object.entries(row.dayCodes).forEach(([dayStr, code]) => {
         const dateKey = `${uploadMonth}-${String(dayStr).padStart(2, '0')}`;
         existingRoster[dateKey] = code;
         if (code === 'D/O') {
           existingCustomOffs.add(dateKey);
+          const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+          if (!isNaN(dow)) dayOffWeekdays.push(dow);
+        } else {
+          existingCustomOffs.delete(dateKey);
         }
       });
+
+      // Compute dominant weekly-off weekday from uploaded D/O days (e.g. Monday=1 for Ramjan Ali)
+      let resolvedWeekday = emp.schedule?.weeklyOff?.weekday ?? 5;
+      if (dayOffWeekdays.length > 0) {
+        const freq = new Map<number, number>();
+        dayOffWeekdays.forEach(d => freq.set(d, (freq.get(d) || 0) + 1));
+        let bestDay = resolvedWeekday;
+        let bestCount = -1;
+        for (const [d, c] of freq.entries()) {
+          if (c > bestCount) {
+            bestCount = c;
+            bestDay = d;
+          }
+        }
+        resolvedWeekday = bestDay;
+      }
 
       updatedEmployees.push({
         ...emp,
         schedule: {
           ...emp.schedule,
           weeklyOff: {
-            ...emp.schedule.weeklyOff,
+            mode: dayOffWeekdays.length > 0 ? 'custom' : emp.schedule?.weeklyOff?.mode || 'weekday',
+            weekday: resolvedWeekday,
             customDates: Array.from(existingCustomOffs).sort(),
           },
           dailyRoster: existingRoster,
@@ -435,6 +460,92 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     );
     setSwapReason('');
   };
+
+  // Determine active employee for Date-Wise Roster Summary List
+  const inspectedRosterEmp = useMemo(() => {
+    if (selectedRosterEmpId) {
+      const found = scopedEmployees.find(e => e.empId === selectedRosterEmpId);
+      if (found) return found;
+    }
+    if (filteredWeeklyEmployees.length === 1) {
+      return filteredWeeklyEmployees[0];
+    }
+    return null;
+  }, [selectedRosterEmpId, scopedEmployees, filteredWeeklyEmployees]);
+
+  // Build date-wise roster breakdown for inspectedRosterEmp from rosterFromDate -> rosterToDate
+  const inspectedRosterDays = useMemo(() => {
+    if (!inspectedRosterEmp || !rosterFromDate || !rosterToDate) return [];
+    const start = new Date(`${rosterFromDate}T00:00:00Z`);
+    const end = new Date(`${rosterToDate}T00:00:00Z`);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return [];
+    const actualStart = start <= end ? start : end;
+    const actualEnd = start <= end ? end : start;
+
+    const dayNamesEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dayNamesBn = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+    const customOffs = new Set(inspectedRosterEmp.schedule?.weeklyOff?.customDates || []);
+    const defaultWeekday = inspectedRosterEmp.schedule?.weeklyOff?.weekday ?? 5;
+    const dailyMap = inspectedRosterEmp.schedule?.dailyRoster || {};
+    const swapNotes = inspectedRosterEmp.schedule?.rosterSwapNotes || {};
+
+    const list: Array<{
+      dateKey: string;
+      dayName: string;
+      code: RosterCode;
+      source: string;
+      note?: string;
+    }> = [];
+
+    const cur = new Date(actualStart);
+    let count = 0;
+    while (cur <= actualEnd && count < 62) {
+      const dateKey = cur.toISOString().slice(0, 10);
+      const dow = cur.getUTCDay();
+      const explicit = dailyMap[dateKey];
+      let code: RosterCode;
+      let source: string;
+
+      if (explicit) {
+        code = explicit;
+        source = swapNotes[dateKey]
+          ? locale === 'bn'
+            ? 'ম্যানুয়াল / বদলি'
+            : 'Manual Swap'
+          : locale === 'bn'
+          ? 'আপলোডকৃত রোস্টার'
+          : 'Uploaded Roster';
+      } else if (customOffs.has(dateKey)) {
+        code = 'D/O';
+        source = locale === 'bn' ? 'আপলোডকৃত রোস্টার (D/O)' : 'Uploaded Roster (D/O)';
+      } else if (dow === defaultWeekday) {
+        code = 'D/O';
+        source = locale === 'bn' ? 'সাপ্তাহিক ছুটি' : 'Default Weekly Off';
+      } else {
+        code = 'G';
+        source = locale === 'bn' ? 'ডিফল্ট শিফট' : 'Default Shift';
+      }
+
+      list.push({
+        dateKey,
+        dayName: locale === 'bn' ? dayNamesBn[dow] : dayNamesEn[dow],
+        code,
+        source,
+        note: swapNotes[dateKey],
+      });
+      cur.setUTCDate(cur.getUTCDate() + 1);
+      count++;
+    }
+    return list;
+  }, [inspectedRosterEmp, rosterFromDate, rosterToDate, locale]);
+
+  const inspectedRosterSummary = useMemo(() => {
+    const counts: Record<RosterCode, number> = { G: 0, A: 0, B: 0, N: 0, 'D/O': 0 };
+    inspectedRosterDays.forEach(d => {
+      counts[d.code] = (counts[d.code] || 0) + 1;
+    });
+    return counts;
+  }, [inspectedRosterDays]);
 
   if (isEmployeeOnly) {
     return (
@@ -585,7 +696,13 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                   const todayCode = emp.schedule?.dailyRoster?.[bdToday];
 
                   return (
-                    <tr key={emp.empId} className="hover:bg-[#FBF6F2]/50">
+                    <tr
+                      key={emp.empId}
+                      onClick={() => setSelectedRosterEmpId(emp.empId)}
+                      className={`cursor-pointer transition ${
+                        inspectedRosterEmp?.empId === emp.empId ? 'bg-amber-50/70' : 'hover:bg-[#FBF6F2]/50'
+                      }`}
+                    >
                       <td className="p-3 font-semibold text-[#2A1A1B]">
                         <div>{locale === 'bn' ? emp.nameBn || emp.nameEn : emp.nameEn}</div>
                         <div className="text-[10px] text-[#8C7B7C] font-mono">
@@ -609,7 +726,7 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                           {dayNames[currentDay]}
                         </span>
                       </td>
-                      <td className="p-3 text-right">
+                      <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-2">
                           <select
                             value={currentDay}
@@ -622,6 +739,13 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                               </option>
                             ))}
                           </select>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRosterEmpId(emp.empId)}
+                            className="px-2 py-1 rounded-lg bg-[#EC1C24] text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            {locale === 'bn' ? 'রোস্টার' : 'Roster'}
+                          </button>
                           {canManualUpdateRoster && (
                             <button
                               type="button"
@@ -648,6 +772,141 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                 ? `প্রথম ১৫০ জন দেখানো হচ্ছে (মোট ${filteredWeeklyEmployees.length} জন)। নির্দিষ্ট কর্মী পেতে আইডি বা সেকশন দিয়ে সার্চ করুন।`
                 : `Showing first 150 of ${filteredWeeklyEmployees.length}. Search by ID or Section to narrow down.`}
             </p>
+          )}
+
+          {/* DATE-RANGE ROSTER SUMMARY LIST FOR SELECTED / SEARCHED EMPLOYEE */}
+          {inspectedRosterEmp && (
+            <div className="mt-4 bg-[#FAF6F2] rounded-2xl border border-[#EDE4DC] overflow-hidden">
+              <div className="p-4 bg-[#0D0D0D] text-white border-b-2 border-[#EC1C24] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] uppercase font-bold text-amber-400">
+                    {locale === 'bn' ? 'তারিখ-ভিত্তিক ব্যক্তিগত রোস্টার সামারি' : 'Date-Wise Employee Roster Summary'}
+                  </div>
+                  <h4 className="text-sm sm:text-base font-extrabold mt-0.5">
+                    #{inspectedRosterEmp.empId} — {locale === 'bn' ? inspectedRosterEmp.nameBn || inspectedRosterEmp.nameEn : inspectedRosterEmp.nameEn}{' '}
+                    <span className="text-xs font-normal text-white/70">
+                      ({inspectedRosterEmp.employment?.sectionName || inspectedRosterEmp.employment?.deptName})
+                    </span>
+                  </h4>
+                </div>
+
+                {/* Date Range Filter (From -> To) */}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex items-center gap-1 bg-white/10 px-2.5 py-1.5 rounded-xl border border-white/15">
+                    <span className="text-[10px] text-white/70">{locale === 'bn' ? 'শুরু' : 'From'}</span>
+                    <input
+                      type="date"
+                      value={rosterFromDate}
+                      max={rosterToDate}
+                      onChange={e => e.target.value && setRosterFromDate(e.target.value)}
+                      className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
+                    />
+                  </div>
+                  <span className="text-white/60">→</span>
+                  <div className="flex items-center gap-1 bg-white/10 px-2.5 py-1.5 rounded-xl border border-white/15">
+                    <span className="text-[10px] text-white/70">{locale === 'bn' ? 'শেষ' : 'To'}</span>
+                    <input
+                      type="date"
+                      value={rosterToDate}
+                      min={rosterFromDate}
+                      onChange={e => e.target.value && setRosterToDate(e.target.value)}
+                      className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Summary Badges */}
+              <div className="p-3 bg-white border-b border-[#EDE4DC] flex flex-wrap items-center gap-2 text-xs font-extrabold">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800">
+                  {locale === 'bn' ? `মোট দিন: ${toBanglaDigits(inspectedRosterDays.length)}` : `Total: ${inspectedRosterDays.length}d`}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  G (General): {inspectedRosterSummary.G}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800 border border-sky-200">
+                  A (Shift A): {inspectedRosterSummary.A}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+                  B (Shift B): {inspectedRosterSummary.B}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200">
+                  N (Night): {inspectedRosterSummary.N}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-red-50 text-[#EC1C24] border border-red-200">
+                  D/O (Day Off): {inspectedRosterSummary['D/O']}
+                </span>
+              </div>
+
+              {/* Date-by-Date Table */}
+              <div className="overflow-x-auto max-h-80 overflow-y-auto bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC] sticky top-0">
+                    <tr>
+                      <th className="p-3">{locale === 'bn' ? 'তারিখ' : 'Date'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'বার' : 'Day'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'রোস্টার শিফট / ছুটি' : 'Shift / Day Off'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'উৎস / নোট' : 'Source / Note'}</th>
+                      {canManualUpdateRoster && (
+                        <th className="p-3 text-right">{locale === 'bn' ? 'বদলি' : 'Swap'}</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDE4DC]">
+                    {inspectedRosterDays.map(d => (
+                      <tr key={d.dateKey} className={d.code === 'D/O' ? 'bg-red-50/30' : 'hover:bg-[#FBF6F2]/50'}>
+                        <td className="p-3 font-mono font-bold text-[#2A1A1B]">{d.dateKey}</td>
+                        <td className="p-3 font-semibold text-[#5C4E4F]">{d.dayName}</td>
+                        <td className="p-3">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                              d.code === 'D/O'
+                                ? 'bg-red-100 text-[#EC1C24]'
+                                : d.code === 'A'
+                                ? 'bg-sky-100 text-sky-800'
+                                : d.code === 'B'
+                                ? 'bg-amber-100 text-amber-800'
+                                : d.code === 'N'
+                                ? 'bg-purple-100 text-purple-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {d.code === 'D/O'
+                              ? 'D/O — Weekly Off'
+                              : d.code === 'A'
+                              ? 'A — Shift A'
+                              : d.code === 'B'
+                              ? 'B — Shift B'
+                              : d.code === 'N'
+                              ? 'N — Night Shift'
+                              : 'G — General Shift'}
+                          </span>
+                        </td>
+                        <td className="p-3 text-[#78686A]">
+                          {d.note || d.source}
+                        </td>
+                        {canManualUpdateRoster && (
+                          <td className="p-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSwapEmpId(inspectedRosterEmp.empId);
+                                setSwapDate(d.dateKey);
+                                setSwapShiftCode(d.code);
+                                setTab('manualSwap');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#0D0D0D] text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              {locale === 'bn' ? 'পরিবর্তন' : 'Edit'}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
         </div>
       )}
