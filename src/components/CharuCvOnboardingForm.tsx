@@ -39,6 +39,7 @@ import { BANGLADESH_DISTRICTS } from '../data/districts';
 import { CHARU_FACTORY_SECTIONS, FactorySection } from '../data/charuSectionsData';
 import { uploadFileToStorage } from '../lib/supabase';
 import { toBanglaDigits } from '../data/translations';
+import type { ImportedExcelEmployee } from './ExcelOnboardingImport';
 
 interface CharuCvOnboardingFormProps {
   employees: Employee[];
@@ -46,6 +47,8 @@ interface CharuCvOnboardingFormProps {
   onAddEmployee: (emp: Employee) => void;
   onAddLeaveBalance?: (balance: LeaveBalance) => void;
   onSuccess?: (emp: Employee) => void;
+  prefillData?: ImportedExcelEmployee | null;
+  onClearPrefill?: () => void;
 }
 
 export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
@@ -54,6 +57,8 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
   onAddEmployee,
   onAddLeaveBalance,
   onSuccess,
+  prefillData,
+  onClearPrefill,
 }) => {
   // --------------------------------------------------------------------------
   // Auto-Generate Next Sequential ID & Device PIN
@@ -191,6 +196,24 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
   const [joinDate, setJoinDate] = useState(bdToday);
   const [empId, setEmpId] = useState(`EMP-${String(nextSeq).slice(-3) || nextSeq}`);
   const [deviceCode, setDeviceCode] = useState(String(nextSeq));
+
+  // Auto-fill form fields when a row is loaded from Excel Onboarding Import
+  useEffect(() => {
+    if (!prefillData) return;
+    setNameBn(prefillData.nameEn || '');
+    setNameEn(prefillData.nameEn || '');
+    setEmpId(prefillData.empId || '');
+    setDeviceCode(prefillData.deviceCode || prefillData.empId || '');
+    setDesignation(prefillData.designation || '');
+    setSelectedSection(prefillData.mappedSection || 'Common');
+    setSectionSearch(prefillData.mappedSection || 'Common');
+    if (prefillData.joinDate) setJoinDate(prefillData.joinDate);
+    if (prefillData.dob) setDob(prefillData.dob);
+    if (prefillData.phone) setPhone(prefillData.phone);
+    if (prefillData.bloodGroup) setBloodGroup(prefillData.bloodGroup);
+    if (prefillData.salaryType) setSalaryType(prefillData.salaryType);
+    if (onClearPrefill) onClearPrefill();
+  }, [prefillData, onClearPrefill]);
 
   // --------------------------------------------------------------------------
   // Section Hover / Autocomplete Filtering (All 18 Sections)

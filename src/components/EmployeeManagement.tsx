@@ -31,11 +31,13 @@ import {
   Save,
   Sparkles,
   AlertCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { Employee, EmployeeStatus, LeaveBalance, Locale } from '../types';
 import { BANGLADESH_DISTRICTS } from '../data/districts';
 import { toBanglaDigits } from '../data/translations';
 import { CharuCvOnboardingForm } from './CharuCvOnboardingForm';
+import { ExcelOnboardingImport, ImportedExcelEmployee } from './ExcelOnboardingImport';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { uploadFileToStorage } from '../lib/supabase';
 
@@ -57,8 +59,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   onDeleteEmployee,
   onAddLeaveBalance,
 }) => {
-  // Primary Tabs: 'onboarding' (Official CV Format) vs 'directory' (Full Database List)
-  const [activeTab, setActiveTab] = useState<'onboarding' | 'directory'>('onboarding');
+  // Primary Tabs: 'onboarding' (Official CV Format) | 'excelImport' (Bulk/Row Auto-Fill) | 'directory'
+  const [activeTab, setActiveTab] = useState<'onboarding' | 'excelImport' | 'directory'>('onboarding');
+  const [prefillExcelRow, setPrefillExcelRow] = useState<ImportedExcelEmployee | null>(null);
 
   // Master Directory Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -356,6 +359,19 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('excelImport')}
+              className={`px-4 py-2.5 rounded-xl text-sm font-black flex items-center gap-2 transition ${
+                activeTab === 'excelImport'
+                  ? 'bg-amber-400 text-[#042F2E] shadow-md'
+                  : 'text-white/85 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>{locale === 'bn' ? 'এক্সেল ইমপোর্ট' : 'Excel Import'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('directory')}
               className={`px-4 py-2.5 rounded-xl text-sm font-black flex items-center gap-2 transition ${
                 activeTab === 'directory'
@@ -383,6 +399,30 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
           locale={locale}
           onAddEmployee={onAddEmployee}
           onAddLeaveBalance={onAddLeaveBalance}
+          prefillData={prefillExcelRow}
+          onClearPrefill={() => setPrefillExcelRow(null)}
+        />
+      ) : activeTab === 'excelImport' ? (
+        <ExcelOnboardingImport
+          employees={employees}
+          locale={locale}
+          onFillCvForm={row => {
+            setPrefillExcelRow(row);
+            setActiveTab('onboarding');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onBulkImportEmployees={(newEmps, newBalances) => {
+            newEmps.forEach(emp => onAddEmployee(emp));
+            if (onAddLeaveBalance) {
+              newBalances.forEach(bal => onAddLeaveBalance(bal));
+            }
+            setEditToast(
+              locale === 'bn'
+                ? `${newEmps.length} জন কর্মী এক্সেল থেকে সফলভাবে ইমপোর্ট করা হয়েছে!`
+                : `${newEmps.length} employees imported from Excel!`
+            );
+            setTimeout(() => setEditToast(null), 5000);
+          }}
         />
       ) : (
         /* =====================================================================
