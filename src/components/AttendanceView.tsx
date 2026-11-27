@@ -5,7 +5,7 @@
  * Conforms to PRD §5.6, App-Flow F2/F4/F5, and UI-Spec §6.6
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Clock,
   Calendar,
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { AttendanceRecord, Employee, Locale, Role, Shift } from '../types';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
 import { LiveAttendanceMonitor } from './LiveAttendanceMonitor';
 
@@ -63,6 +64,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const getBdToday = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const bdToday = getBdToday();
 
+  const getDateDaysAgo = (days: number) => {
+    const d = new Date(Date.now() + 6 * 60 * 60 * 1000 - days * 24 * 60 * 60 * 1000);
+    return d.toISOString().slice(0, 10);
+  };
+
   const [subTab, setSubTab] = useState<'myLog' | 'teamGrid' | 'liveMonitor' | 'manualEntry' | 'biometricLogs'>(
     isManager ? 'teamGrid' : 'myLog'
   );
@@ -71,6 +77,10 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewEmpId, setViewEmpId] = useState<string>('all');
   const [selectedDayDetail, setSelectedDayDetail] = useState<AttendanceRecord | null>(null);
+
+  // Date Range state for Team Summary Grid (from date - to date)
+  const [fromDate, setFromDate] = useState<string>(() => getDateDaysAgo(6));
+  const [toDate, setToDate] = useState<string>(bdToday);
 
   // Manual entry form state
   const [manualEmpId, setManualEmpId] = useState<string>(employees[0]?.empId || currentEmpId || '');
@@ -110,39 +120,155 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   // Today log
   const todayRecord = myLogs.find(l => l.dateKey === bdToday) || myLogs[0];
 
-  const filteredEmployees = employees.filter(emp => {
-    if (selectedDept !== 'all' && emp.employment.deptId !== selectedDept) return false;
-    if (
-      searchQuery &&
-      !emp.nameEn.toLowerCase().includes(searchQuery.toLowerCase()) &&
-      !emp.nameBn.includes(searchQuery) &&
-      !emp.empId.includes(searchQuery)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  // Include all employees from Supabase, plus any employee who made a biometric punch
+  const allDisplayEmployees = useMemo(() => {
+    const list = [...employees];
+    const empIds = new Set(list.map(e => e.empId));
 
-  // Dynamic 7-day window for selectedMonth
-  const gridDates = (() => {
-    const [y, m] = selectedMonth.split('-').map(Number);
-    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const endDay = selectedMonth === bdToday.slice(0, 7) ? Number(bdToday.slice(8, 10)) : daysInMonth;
-    const startDay = Math.max(1, endDay - 6);
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const list: Array<{ date: string; label: string; day: string; isToday?: boolean }> = [];
-    for (let d = startDay; d <= endDay; d++) {
-      const dateStr = `${selectedMonth}-${String(d).padStart(2, '0')}`;
-      const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-      list.push({
-        date: dateStr,
-        label: String(d),
-        day: dayNames[dow],
-        isToday: dateStr === bdToday,
-      });
+    for (const log of attendanceLogs) {
+      if (log.empId && !empIds.has(log.empId)) {
+        empIds.add(log.empId);
+        list.push({
+          empId: log.empId,
+          deviceCode: log.empId,
+          nameEn: log.empName || `Employee #${log.empId}`,
+          nameBn: log.empName || `কর্মী #${log.empId}`,
+          photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+          gender: 'male',
+          dob: '1995-01-01',
+          phone: '',
+          workEmail: '',
+          address: {
+            permanent: { divisionId: 'dhaka', districtId: 'gazipur', upazila: 'sreepur', details: 'Charu Ceramic Factory' },
+            present: { divisionId: 'dhaka', districtId: 'gazipur', upazila: 'sreepur', details: 'Charu Ceramic Factory' },
+          },
+          homeDistrictId: 'gazipur',
+          employment: {
+            joinDate: '2026-01-01',
+            type: 'worker',
+            deptId: log.deptId || 'casting',
+            deptName: log.deptId || 'Casting',
+            sectionId: log.sectionId || 'common',
+            sectionName: log.sectionId || 'Common',
+            designationId: 'staff',
+            designationName: 'Staff',
+            gradeId: 'L6',
+            locationId: 'factory',
+            managerEmpId: '',
+            hodEmpId: '',
+          },
+          schedule: {
+            defaultShiftId: 'general',
+            weeklyOff: { mode: 'weekday', weekday: 5 },
+          },
+          status: 'active',
+          isActive: true,
+          accessTag: 'employee',
+        } as unknown as Employee);
+      }
     }
     return list;
-  })();
+  }, [employees, attendanceLogs]);
+
+  const filteredEmployees = useMemo(() => {
+    return allDisplayEmployees.filter(emp => {
+      if (selectedDept !== 'all') {
+        const dId = (emp.employment?.deptId || '').toLowerCase();
+        const sId = (emp.employment?.sectionId || '').toLowerCase();
+        const dName = (emp.employment?.deptName || '').toLowerCase();
+        const sName = (emp.employment?.sectionName || '').toLowerCase();
+        const target = selectedDept.toLowerCase();
+        const match =
+          dId === target ||
+          sId === target ||
+          dName === target ||
+          sName === target ||
+          dName.includes(target) ||
+          sName.includes(target);
+        if (!match) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchSearch =
+          emp.nameEn?.toLowerCase().includes(q) ||
+          emp.nameBn?.includes(q) ||
+          emp.empId?.toLowerCase().includes(q) ||
+          emp.deviceCode?.toLowerCase().includes(q) ||
+          emp.employment?.designationName?.toLowerCase().includes(q);
+        if (!matchSearch) return false;
+      }
+      return true;
+    });
+  }, [allDisplayEmployees, selectedDept, searchQuery]);
+
+  // Dynamic date window for selected From Date -> To Date
+  const gridDates = useMemo(() => {
+    if (!fromDate || !toDate) return [];
+    const start = new Date(fromDate + 'T00:00:00Z');
+    const end = new Date(toDate + 'T00:00:00Z');
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return [];
+
+    const actualStart = start <= end ? start : end;
+    const actualEnd = start <= end ? end : start;
+
+    const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const dayNamesBn = ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'];
+    const list: Array<{ date: string; label: string; day: string; isToday: boolean; isFriday: boolean }> = [];
+
+    const curr = new Date(actualStart);
+    let count = 0;
+    while (curr <= actualEnd && count < 60) {
+      const dateStr = curr.toISOString().slice(0, 10);
+      const dow = curr.getUTCDay();
+      const dayNum = String(curr.getUTCDate());
+      list.push({
+        date: dateStr,
+        label: dayNum,
+        day: locale === 'bn' ? dayNamesBn[dow] : dayNamesEn[dow],
+        isToday: dateStr === bdToday,
+        isFriday: dow === 5,
+      });
+      curr.setUTCDate(curr.getUTCDate() + 1);
+      count++;
+    }
+    return list;
+  }, [fromDate, toDate, locale, bdToday]);
+
+  // Real Attendance Metrics calculated across filtered employees & selected date range
+  const gridMetrics = useMemo(() => {
+    let presentCount = 0;
+    let lateCount = 0;
+    let absentCount = 0;
+    let leaveAndOffCount = 0;
+
+    for (const emp of filteredEmployees) {
+      for (const d of gridDates) {
+        const record = attendanceLogs.find(
+          l => (l.empId === emp.empId || (emp.deviceCode && l.empId === emp.deviceCode)) && l.dateKey === d.date
+        );
+        if (record) {
+          if (record.status === 'present' || record.inAt) {
+            if (record.isLate && !record.adjusted) {
+              lateCount++;
+            } else {
+              presentCount++;
+            }
+          } else if (record.status === 'leave' || record.status === 'weeklyOff') {
+            leaveAndOffCount++;
+          } else if (record.status === 'absent') {
+            absentCount++;
+          }
+        } else {
+          if (d.isFriday) {
+            leaveAndOffCount++;
+          } else if (d.date < bdToday) {
+            absentCount++;
+          }
+        }
+      }
+    }
+    return { presentCount, lateCount, absentCount, leaveAndOffCount };
+  }, [filteredEmployees, gridDates, attendanceLogs, bdToday]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -483,36 +609,174 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       {/* SUBTAB 2: TEAM SUMMARY GRID (EMPLOYEE × DATE MATRIX) */}
       {subTab === 'teamGrid' && (
         <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div>
-              <h3 className="text-base font-bold text-[#2A1A1B]">
-                {locale === 'bn' ? 'কর্মীদের উপস্থিতি সামারি গ্রিড' : 'Employee Attendance Summary Grid'}
-              </h3>
-              <p className="text-xs text-[#8C7B7C]">
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-[#2A1A1B]">
+                  {locale === 'bn' ? 'কর্মীদের উপস্থিতি সামারি গ্রিড' : 'Employee Attendance Summary Grid'}
+                </h3>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  {locale === 'bn' ? 'লাইভ বায়োমেট্রিক' : 'Live Biometric'}
+                </span>
+              </div>
+              <p className="text-xs text-[#8C7B7C] mt-0.5">
                 {locale === 'bn'
-                  ? 'সকল কর্মীর দিনভিত্তিক পাঞ্চ টাইম ও উপস্থিতি স্ট্যাটাস'
-                  : 'Daily punch times, late flags, and attendance status matrix'}
+                  ? 'সকল কর্মীর দিনভিত্তিক পাঞ্চ টাইম ও উপস্থিতি স্ট্যাটাস (সুপাবেজ বায়োমেট্রিক ডেটা)'
+                  : 'Daily punch times, late flags, and attendance status matrix (Supabase Biometric)'}
               </p>
             </div>
 
+            {/* Date Range Picker (From Date -> To Date) & Quick Presets */}
+            <div className="flex flex-wrap items-center gap-2 bg-[#FAF6F2] p-1.5 rounded-2xl border border-[#EDE4DC]">
+              <div className="flex items-center gap-1.5 text-xs text-[#78686A] font-semibold pl-2">
+                <Calendar className="w-3.5 h-3.5 text-[#EC1C24]" />
+                <span>{locale === 'bn' ? 'তারিখ রেঞ্জ:' : 'Date Range:'}</span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  value={fromDate}
+                  max={toDate || bdToday}
+                  onChange={e => setFromDate(e.target.value)}
+                  className="px-2.5 py-1 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+                  title={locale === 'bn' ? 'শুরুর তারিখ' : 'From Date'}
+                />
+                <span className="text-xs text-[#8C7B7C] font-bold">—</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  min={fromDate}
+                  max={bdToday}
+                  onChange={e => setToDate(e.target.value)}
+                  className="px-2.5 py-1 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+                  title={locale === 'bn' ? 'শেষ তারিখ' : 'To Date'}
+                />
+              </div>
+
+              {/* Quick Preset Buttons */}
+              <div className="flex items-center gap-1 border-l border-[#EDE4DC] pl-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate(bdToday);
+                    setToDate(bdToday);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                    fromDate === bdToday && toDate === bdToday
+                      ? 'bg-[#EC1C24] text-white shadow-xs'
+                      : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                  }`}
+                >
+                  {locale === 'bn' ? 'আজ' : 'Today'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate(getDateDaysAgo(6));
+                    setToDate(bdToday);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                    fromDate === getDateDaysAgo(6) && toDate === bdToday
+                      ? 'bg-[#EC1C24] text-white shadow-xs'
+                      : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                  }`}
+                >
+                  {locale === 'bn' ? '৭ দিন' : '7 Days'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate(getDateDaysAgo(14));
+                    setToDate(bdToday);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                    fromDate === getDateDaysAgo(14) && toDate === bdToday
+                      ? 'bg-[#EC1C24] text-white shadow-xs'
+                      : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                  }`}
+                >
+                  {locale === 'bn' ? '১৫ দিন' : '15 Days'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate(`${bdToday.slice(0, 7)}-01`);
+                    setToDate(bdToday);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                    fromDate === `${bdToday.slice(0, 7)}-01` && toDate === bdToday
+                      ? 'bg-[#EC1C24] text-white shadow-xs'
+                      : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
+                  }`}
+                >
+                  {locale === 'bn' ? 'চলতি মাস' : 'This Month'}
+                </button>
+              </div>
+            </div>
+
+            {/* Filters: Search & All 17 Charu Departments */}
             <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder={locale === 'bn' ? 'কর্মী খুঁজুন...' : 'Search staff...'}
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none"
-              />
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder={locale === 'bn' ? 'কর্মী খুঁজুন...' : 'Search staff...'}
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  className="pl-8 pr-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] w-36 sm:w-44"
+                />
+              </div>
+
+              {/* Department Dropdown with All 17 Charu Factory Sections + Core Depts */}
               <select
                 value={selectedDept}
                 onChange={e => setSelectedDept(e.target.value)}
-                className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none"
+                className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] max-w-[220px]"
               >
-                <option value="all">{locale === 'bn' ? 'সকল বিভাগ' : 'All Depts'}</option>
-                <option value="casting">{locale === 'bn' ? 'কাস্টিং' : 'Casting'}</option>
-                <option value="glazing">{locale === 'bn' ? 'গ্লেজিং' : 'Glazing'}</option>
-                <option value="kiln">{locale === 'bn' ? 'কিলন' : 'Kiln'}</option>
+                <option value="all">
+                  {locale === 'bn' ? 'সকল বিভাগ (১৭টি সেকশন)' : 'All Departments (17 Sections)'}
+                </option>
+                <optgroup label={locale === 'bn' ? 'কারখানা মূল সেকশনসমূহ (১৭টি)' : 'Factory Core Sections (17)'}>
+                  {CHARU_FACTORY_SECTIONS.map(sec => (
+                    <option key={sec.id} value={sec.id}>
+                      {sec.code}: {locale === 'bn' ? sec.nameBn : sec.nameEn}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={locale === 'bn' ? 'প্রশাসনিক বিভাগ' : 'Administration & Operations'}>
+                  <option value="hr">{locale === 'bn' ? 'এইচআর ও প্রশাসন' : 'HR & Administration'}</option>
+                  <option value="engineering">{locale === 'bn' ? 'ইঞ্জিনিয়ারিং ও রক্ষণাবেক্ষণ' : 'Engineering'}</option>
+                  <option value="production">{locale === 'bn' ? 'উৎপাদন সমন্বয়' : 'Production Operations'}</option>
+                  <option value="accounts">{locale === 'bn' ? 'হিসাব ও অর্থায়ন' : 'Accounts & Finance'}</option>
+                  <option value="general">{locale === 'bn' ? 'সাধারণ কারখানা সার্ভিস' : 'General Factory Service'}</option>
+                </optgroup>
               </select>
+            </div>
+          </div>
+
+          {/* Quick Metrics Bar for Selected Date Range */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+            <div className="bg-[#FAF6F2] p-2.5 rounded-xl border border-[#EDE4DC] flex items-center justify-between">
+              <span className="text-[#8C7B7C] font-semibold">{locale === 'bn' ? 'মোট কর্মী' : 'Filtered Staff'}:</span>
+              <span className="font-extrabold text-[#2A1A1B] text-sm">{formatLocalizedNumber(filteredEmployees.length, locale)}</span>
+            </div>
+            <div className="bg-[#E7F6EC]/60 p-2.5 rounded-xl border border-[#15803D]/20 flex items-center justify-between">
+              <span className="text-[#15803D] font-semibold">{locale === 'bn' ? 'বায়োমেট্রিক উপস্থিতি' : 'Present Punches'}:</span>
+              <span className="font-extrabold text-[#15803D] text-sm">{formatLocalizedNumber(gridMetrics.presentCount, locale)}</span>
+            </div>
+            <div className="bg-[#FDE8E9]/60 p-2.5 rounded-xl border border-[#EC1C24]/20 flex items-center justify-between">
+              <span className="text-[#EC1C24] font-semibold">{locale === 'bn' ? 'দেরি আগমন' : 'Late Check-ins'}:</span>
+              <span className="font-extrabold text-[#EC1C24] text-sm">{formatLocalizedNumber(gridMetrics.lateCount, locale)}</span>
+            </div>
+            <div className="bg-[#FEF2F2] p-2.5 rounded-xl border border-red-200 flex items-center justify-between">
+              <span className="text-red-700 font-semibold">{locale === 'bn' ? 'অনুপস্থিত' : 'Absences'}:</span>
+              <span className="font-extrabold text-red-700 text-sm">{formatLocalizedNumber(gridMetrics.absentCount, locale)}</span>
+            </div>
+            <div className="bg-[#F5F3FF] p-2.5 rounded-xl border border-purple-200 flex items-center justify-between">
+              <span className="text-purple-700 font-semibold">{locale === 'bn' ? 'ছুটি / অফ-ডে' : 'Leave / Off'}:</span>
+              <span className="font-extrabold text-purple-700 text-sm">{formatLocalizedNumber(gridMetrics.leaveAndOffCount, locale)}</span>
             </div>
           </div>
 
@@ -527,13 +791,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   {gridDates.map(d => (
                     <th
                       key={d.date}
-                      className={`p-3 text-center min-w-[120px] ${
-                        d.isToday ? 'bg-[#FDE8E9]/60 text-[#EC1C24]' : ''
+                      className={`p-3 text-center min-w-[125px] ${
+                        d.isToday ? 'bg-[#FDE8E9]/60 text-[#EC1C24]' : d.isFriday ? 'bg-gray-100/60 text-gray-500' : ''
                       }`}
                     >
-                      <div className="text-[10px]">{d.day}</div>
+                      <div className="text-[10px] font-bold">{d.day}</div>
                       <div
-                        className={`inline-flex items-center justify-center w-6 h-6 rounded-full font-black ${
+                        className={`inline-flex items-center justify-center w-6 h-6 rounded-full font-black text-xs ${
                           d.isToday ? 'bg-[#EC1C24] text-white shadow-sm' : ''
                         }`}
                       >
@@ -544,62 +808,132 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDE4DC]">
-                {filteredEmployees.map(emp => (
-                  <tr key={emp.empId} className="hover:bg-[#FBF6F2]/50">
-                    {/* Frozen Employee info */}
-                    <td className="p-3 sticky left-0 bg-white z-10 border-r border-[#EDE4DC] font-semibold">
-                      <div className="flex items-center gap-2">
-                        <img
-                          src={emp.photoUrl}
-                          alt={emp.nameEn}
-                          className="w-7 h-7 rounded-full object-cover border border-[#EDE4DC]"
-                        />
-                        <div>
-                          <div className="font-bold text-[#2A1A1B] text-xs">
-                            {locale === 'bn' ? emp.nameBn : emp.nameEn}
-                          </div>
-                          <div className="text-[10px] text-[#8C7B7C]">#{emp.empId}</div>
-                        </div>
-                      </div>
+                {filteredEmployees.length === 0 ? (
+                  <tr>
+                    <td colSpan={gridDates.length + 1} className="p-8 text-center text-xs text-[#8C7B7C]">
+                      {locale === 'bn'
+                        ? 'নির্বাচিত ফিল্টারে কোনো কর্মী পাওয়া যায়নি'
+                        : 'No employees found matching the filters'}
                     </td>
-
-                    {/* Date Cells */}
-                    {gridDates.map(d => {
-                      // Match attendance log or mock deterministic cell
-                      const record = attendanceLogs.find(
-                        l => l.empId === emp.empId && l.dateKey === d.date
-                      );
-
-                      const isEmpTodayLate = emp.empId === '20045' && d.date === '2026-10-30';
-                      const isAbsent = emp.empId === '20102' && d.date === '2026-10-30';
-
-                      return (
-                        <td
-                          key={d.date}
-                          className={`p-2.5 text-center text-[11px] border-r border-[#EDE4DC] last:border-r-0 ${
-                            d.isToday ? 'bg-[#FDE8E9]/20' : ''
-                          }`}
-                        >
-                          {isEmpTodayLate ? (
-                            <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold p-1 rounded border border-[#EC1C24]/30">
-                              <div>08:11 - --</div>
-                              <div className="text-[9px]">Late 11m</div>
-                            </div>
-                          ) : isAbsent ? (
-                            <div className="bg-[#FEE2E2] text-[#B91C1C] font-bold p-1 rounded">
-                              Absent
-                            </div>
-                          ) : (
-                            <div className="text-[#15803D] font-semibold bg-[#E7F6EC] p-1 rounded">
-                              <div>07:54 - 17:10</div>
-                              <div className="text-[9px] text-[#15803D]">Present</div>
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })}
                   </tr>
-                ))}
+                ) : (
+                  filteredEmployees.map(emp => (
+                    <tr key={emp.empId} className="hover:bg-[#FBF6F2]/50 transition-colors">
+                      {/* Frozen Employee info */}
+                      <td className="p-3 sticky left-0 bg-white z-10 border-r border-[#EDE4DC] font-semibold">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={emp.photoUrl}
+                            alt={emp.nameEn}
+                            className="w-7 h-7 rounded-full object-cover border border-[#EDE4DC]"
+                          />
+                          <div>
+                            <div className="font-bold text-[#2A1A1B] text-xs">
+                              {locale === 'bn' ? (emp.nameBn || emp.nameEn) : emp.nameEn}
+                            </div>
+                            <div className="text-[10px] text-[#8C7B7C]">
+                              #{emp.empId} · {emp.employment?.sectionName || emp.employment?.deptName || 'Charu'}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Date Cells - REAL BIOMETRIC DATA */}
+                      {gridDates.map(d => {
+                        const record = attendanceLogs.find(
+                          l =>
+                            (l.empId === emp.empId || (emp.deviceCode && l.empId === emp.deviceCode)) &&
+                            l.dateKey === d.date
+                        );
+
+                        return (
+                          <td
+                            key={d.date}
+                            onClick={() => {
+                              if (record) {
+                                setSelectedDayDetail(record);
+                              }
+                            }}
+                            className={`p-2.5 text-center text-[11px] border-r border-[#EDE4DC] last:border-r-0 ${
+                              d.isToday ? 'bg-[#FDE8E9]/20' : ''
+                            } ${record ? 'cursor-pointer hover:opacity-90' : ''}`}
+                            title={
+                              record
+                                ? `${record.empName}: ${record.inAt || '--:--'} - ${record.outAt || '--:--'} (${record.status})`
+                                : `${emp.nameEn}: ${d.date}`
+                            }
+                          >
+                            {record ? (
+                              record.status === 'present' || record.inAt ? (
+                                record.isLate && !record.adjusted ? (
+                                  <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold p-1.5 rounded-lg border border-[#EC1C24]/30 shadow-2xs">
+                                    <div className="font-mono text-[10.5px]">
+                                      {record.inAt || '--:--'} - {record.outAt || '--:--'}
+                                    </div>
+                                    <div className="text-[9px] flex items-center justify-center gap-1 font-semibold text-[#EC1C24] mt-0.5">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#EC1C24]" />
+                                      {locale === 'bn'
+                                        ? `দেরি ${toBanglaDigits(record.lateMinutes || 0)} মি.`
+                                        : `Late ${record.lateMinutes}m`}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="bg-[#E7F6EC] text-[#15803D] font-semibold p-1.5 rounded-lg border border-[#15803D]/20 shadow-2xs">
+                                    <div className="font-mono text-[10.5px] font-bold">
+                                      {record.inAt || '--:--'} - {record.outAt || '--:--'}
+                                    </div>
+                                    <div className="text-[9px] flex items-center justify-center gap-1 text-[#15803D] mt-0.5">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#15803D]" />
+                                      {locale === 'bn' ? 'উপস্থিত' : 'Present'}
+                                    </div>
+                                  </div>
+                                )
+                              ) : record.status === 'leave' ? (
+                                <div className="bg-[#F5F3FF] text-[#6D28D9] font-semibold p-1.5 rounded-lg border border-[#6D28D9]/20">
+                                  <div className="font-bold text-[10px]">
+                                    {record.leaveTypeId ? record.leaveTypeId.toUpperCase() : (locale === 'bn' ? 'ছুটি' : 'Leave')}
+                                  </div>
+                                  <div className="text-[9px] text-[#7C3AED]">
+                                    {locale === 'bn' ? 'অনুমোদিত ছুটি' : 'Approved'}
+                                  </div>
+                                </div>
+                              ) : record.status === 'weeklyOff' ? (
+                                <div className="bg-[#F3F4F6] text-[#6B7280] font-medium p-1.5 rounded-lg border border-[#E5E7EB]">
+                                  <div className="font-bold text-[10px]">{locale === 'bn' ? 'সাপ্তাহিক ছুটি' : 'Weekly Off'}</div>
+                                  <div className="text-[9px] text-[#9CA3AF]">{locale === 'bn' ? 'অফ-ডে' : 'Day Off'}</div>
+                                </div>
+                              ) : (
+                                <div className="bg-[#FEE2E2] text-[#B91C1C] font-semibold p-1.5 rounded-lg border border-[#B91C1C]/20">
+                                  <div className="font-bold text-[10px]">{locale === 'bn' ? 'অনুপস্থিত' : 'Absent'}</div>
+                                  <div className="text-[9px] text-[#DC2626]">{locale === 'bn' ? 'পাঞ্চ নেই' : 'No Punch'}</div>
+                                </div>
+                              )
+                            ) : d.isFriday ? (
+                              <div className="bg-[#F8FAFC] text-[#94A3B8] font-medium p-1.5 rounded-lg border border-dashed border-[#E2E8F0]">
+                                <div className="font-bold text-[10px]">{locale === 'bn' ? 'শুক্রবার (ছুটি)' : 'Friday (Off)'}</div>
+                                <div className="text-[9px] text-[#94A3B8]">{locale === 'bn' ? 'সাপ্তাহিক অফ' : 'Weekly Off'}</div>
+                              </div>
+                            ) : d.date > bdToday ? (
+                              <div className="text-[#CBD5E1] p-1.5 text-center font-mono text-xs">
+                                —
+                              </div>
+                            ) : d.date === bdToday ? (
+                              <div className="bg-[#FFFBEB] text-[#B45309] font-medium p-1.5 rounded-lg border border-amber-200">
+                                <div className="font-bold text-[10px]">{locale === 'bn' ? 'পাঞ্চ অপেক্ষমাণ' : 'Pending'}</div>
+                                <div className="text-[9px] text-amber-600">{locale === 'bn' ? 'আজকের পাঞ্চ নেই' : 'No Punch Yet'}</div>
+                              </div>
+                            ) : (
+                              <div className="bg-[#FEF2F2] text-[#EF4444] font-medium p-1.5 rounded-lg border border-red-200">
+                                <div className="font-bold text-[10px]">{locale === 'bn' ? 'অনুপস্থিত' : 'Absent'}</div>
+                                <div className="text-[9px] text-red-400">{locale === 'bn' ? 'পাঞ্চ পাওয়া যায়নি' : 'No Punch'}</div>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -736,6 +1070,125 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           currentRole={currentRole}
           currentEmpId={currentEmpId}
         />
+      )}
+
+      {/* BIOMETRIC ATTENDANCE RECORD DETAIL MODAL */}
+      {selectedDayDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-lg w-full border border-[#EDE4DC] shadow-2xl overflow-hidden">
+            <div className="bg-[#0D0D0D] p-5 text-white flex items-center justify-between border-b-2 border-[#EC1C24]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-[#EC1C24]/20 border border-[#EC1C24]/40 flex items-center justify-center text-[#EC1C24]">
+                  <Fingerprint className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm">
+                    {locale === 'bn' ? 'বায়োমেট্রিক হাজিরা বিস্তারিত অডিট' : 'Biometric Attendance Audit Detail'}
+                  </h4>
+                  <p className="text-xs text-white/60">
+                    {selectedDayDetail.empName} (#{selectedDayDetail.empId}) · {formatLocalizedDate(selectedDayDetail.dateKey, locale)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDayDetail(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC]">
+                  <span className="text-[#8C7B7C] block font-medium">{locale === 'bn' ? 'প্রথম ইন পাঞ্চ টাইম' : 'First IN Punch Time'}</span>
+                  <span className="text-base font-bold text-[#15803D] font-mono mt-0.5 block">
+                    {selectedDayDetail.inAt || '--:--'}
+                  </span>
+                </div>
+                <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC]">
+                  <span className="text-[#8C7B7C] block font-medium">{locale === 'bn' ? 'শেষ আউট পাঞ্চ টাইম' : 'Last OUT Punch Time'}</span>
+                  <span className="text-base font-bold text-[#2A1A1B] font-mono mt-0.5 block">
+                    {selectedDayDetail.outAt || (locale === 'bn' ? 'অসমাপ্ত / শিফট চলমান' : 'Incomplete / Active')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC]">
+                  <span className="text-[#8C7B7C] block">{locale === 'bn' ? 'দেরি (মিনিট)' : 'Late Minutes'}</span>
+                  <span className={`text-sm font-bold block mt-0.5 ${selectedDayDetail.lateMinutes > 0 ? 'text-[#EC1C24]' : 'text-[#2A1A1B]'}`}>
+                    {selectedDayDetail.lateMinutes > 0 ? `${selectedDayDetail.lateMinutes} min` : '0 min'}
+                  </span>
+                </div>
+                <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC]">
+                  <span className="text-[#8C7B7C] block">{locale === 'bn' ? 'কাজের সময়' : 'Worked Time'}</span>
+                  <span className="text-sm font-bold text-[#2A1A1B] block mt-0.5">
+                    {Math.floor(selectedDayDetail.workedMinutes / 60)}h {selectedDayDetail.workedMinutes % 60}m
+                  </span>
+                </div>
+                <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC]">
+                  <span className="text-[#8C7B7C] block">{locale === 'bn' ? 'ওভারটাইম' : 'Overtime'}</span>
+                  <span className="text-sm font-bold text-[#FF6B57] block mt-0.5">
+                    {selectedDayDetail.otMinutes} min
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#FAF6F2] p-3.5 rounded-2xl border border-[#EDE4DC] space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-[#8C7B7C]">{locale === 'bn' ? 'শিফট শিডিউল' : 'Shift Schedule'}:</span>
+                  <span className="font-semibold text-[#2A1A1B]">
+                    {selectedDayDetail.shiftStart || '08:00'} - {selectedDayDetail.shiftEnd || '17:00'} ({selectedDayDetail.shiftId || 'General'})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#8C7B7C]">{locale === 'bn' ? 'বিভাগ / সেকশন' : 'Department / Section'}:</span>
+                  <span className="font-semibold text-[#2A1A1B]">
+                    {selectedDayDetail.deptId} / {selectedDayDetail.sectionId || 'common'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#8C7B7C]">{locale === 'bn' ? 'হাজিরা স্ট্যাটাস' : 'Attendance Status'}:</span>
+                  <span className="font-bold text-[#15803D] uppercase">
+                    {selectedDayDetail.status}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#8C7B7C]">{locale === 'bn' ? 'রেকর্ড আইডি' : 'Record ID'}:</span>
+                  <span className="font-mono text-[10px] text-[#8C7B7C]">
+                    {selectedDayDetail.id}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                {selectedDayDetail.isLate && !selectedDayDetail.adjusted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rec = selectedDayDetail;
+                      setSelectedDayDetail(null);
+                      onRequestAdjustment(rec);
+                    }}
+                    className="px-4 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white rounded-xl font-bold transition shadow-xs flex items-center gap-1.5"
+                  >
+                    <FileEdit className="w-3.5 h-3.5" />
+                    <span>{locale === 'bn' ? 'দেরি প্রত্যাহারের আবেদন' : 'Request Adjustment'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedDayDetail(null)}
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-[#2A1A1B] rounded-xl font-bold transition cursor-pointer"
+                >
+                  {locale === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
