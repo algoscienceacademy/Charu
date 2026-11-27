@@ -95,6 +95,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   const [editSectionSearch, setEditSectionSearch] = useState('Casting');
   const [isEditSectionOpen, setIsEditSectionOpen] = useState(false);
   const [editSalary, setEditSalary] = useState('22000');
+  const [editSalaryType, setEditSalaryType] = useState<'monthly' | 'daily'>('monthly');
   const [editDeviceCode, setEditDeviceCode] = useState('');
   const [editStatus, setEditStatus] = useState<EmployeeStatus>('active');
 
@@ -131,6 +132,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     setEditSection(sec);
     setEditSectionSearch(sec);
     setEditSalary(String(emp.privateInfo?.salary?.gross || 22000));
+    setEditSalaryType(emp.privateInfo?.salary?.salaryType || 'monthly');
     setEditDeviceCode(emp.deviceCode || emp.empId);
     setEditStatus((emp.status as any) || 'active');
     setEditLeaveCL(emp.proRataLeaves?.CL ?? 10);
@@ -223,7 +225,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         salary: {
           gross: Number(editSalary) || 22000,
           basic: Math.round((Number(editSalary) || 22000) * 0.6),
-          structureId: 'grade-standard',
+          structureId: editSalaryType === 'daily' ? 'grade-daily' : 'grade-standard',
+          salaryType: editSalaryType,
         },
       },
       proRataLeaves: {
@@ -802,13 +805,23 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-slate-700 block mb-1">মাসিক বেতন (৳) ঃ</label>
-                    <input
-                      type="number"
-                      value={editSalary}
-                      onChange={e => setEditSalary(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-slate-900 bg-white"
-                    />
+                    <label className="text-slate-700 block mb-1">বেতন ও ধরন (৳) ঃ</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        value={editSalary}
+                        onChange={e => setEditSalary(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-slate-900 bg-white"
+                      />
+                      <select
+                        value={editSalaryType}
+                        onChange={e => setEditSalaryType(e.target.value as 'monthly' | 'daily')}
+                        className="px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-slate-800 bg-white text-xs"
+                      >
+                        <option value="monthly">মাসিক (Monthly)</option>
+                        <option value="daily">দৈনিক (Daily)</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div>

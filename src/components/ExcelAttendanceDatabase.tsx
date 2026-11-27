@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Charu Ceramic Industries Ltd — Excel-Like Attendance Database
- * Mirrors the exact structure of "01. Attendance, Jan-26..xlsx":
- * - Sheet-style Section Tabs (HO, Casting, Kiln, Body & Glaze, etc.)
- * - Onboarding Employee Profile Columns (SL No, ID, Name, Designation, Section, DOJ + Full CV Info)
- * - Daily Matrix (1..31) with P, A, D/O, EL, CL, SL, FL, LWP codes from real Supabase Biometric & Leave data
- * - Summary Columns: Present, Absent, LWP, EL, CL, SL, FL, Weekly Holiday, Total Payable Days, Remarks
- * - Multi-sheet & Filtered .xlsx Excel Export
+ * Mirrors "01. Attendance, Jan-26..xlsx" with:
+ * - Start Date to End Date range filter + quick presets
+ * - Customizable Employee Profile Filters (Section, Designation, District, Salary Type, Status, Search)
+ * - Customizable Onboarding Profile Columns + Full Onboarding Profile Modal
+ * - Uploaded Onboarding Profile Photos
+ * - Real Supabase Biometric & Leave Data + Multi-sheet .xlsx Export
  */
 
 import React, { useMemo, useState } from 'react';
@@ -18,23 +18,19 @@ import {
   Download,
   Search,
   Filter,
-  ChevronLeft,
-  ChevronRight,
+  Calendar,
   User,
-  Eye,
-  EyeOff,
+  SlidersHorizontal,
   X,
   Phone,
   MapPin,
-  Calendar,
-  Building2,
-  ShieldCheck,
   Briefcase,
-  Layers,
+  Check,
+  RotateCcw,
 } from 'lucide-react';
 import { AttendanceRecord, Employee, Holiday, LeaveRequest, Locale } from '../types';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
-import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
+import { formatLocalizedNumber } from '../data/translations';
 
 interface ExcelAttendanceDatabaseProps {
   employees: Employee[];
@@ -46,6 +42,63 @@ interface ExcelAttendanceDatabaseProps {
 }
 
 type DayCode = 'P' | 'A' | 'D/O' | 'EL' | 'CL' | 'SL' | 'FL' | 'LWP' | 'H' | '-' | '';
+
+type ProfileColumnKey =
+  | 'photo'
+  | 'designation'
+  | 'section'
+  | 'doj'
+  | 'devicePin'
+  | 'phone'
+  | 'email'
+  | 'fatherName'
+  | 'motherName'
+  | 'dob'
+  | 'bloodGroup'
+  | 'nid'
+  | 'district'
+  | 'presentAddress'
+  | 'permanentAddress'
+  | 'salaryType'
+  | 'grossSalary'
+  | 'leaveQuota'
+  | 'status';
+
+interface ProfileColumnDef {
+  key: ProfileColumnKey;
+  label: string;
+  defaultVisible: boolean;
+}
+
+const PROFILE_COLUMNS: ProfileColumnDef[] = [
+  { key: 'photo', label: 'Photo', defaultVisible: true },
+  { key: 'designation', label: 'Designation', defaultVisible: true },
+  { key: 'section', label: 'Section', defaultVisible: true },
+  { key: 'doj', label: 'DOJ', defaultVisible: true },
+  { key: 'salaryType', label: 'Salary Type', defaultVisible: true },
+  { key: 'grossSalary', label: 'Salary (৳)', defaultVisible: false },
+  { key: 'devicePin', label: 'Device PIN', defaultVisible: false },
+  { key: 'phone', label: 'Phone', defaultVisible: false },
+  { key: 'email', label: 'Email', defaultVisible: false },
+  { key: 'fatherName', label: 'Father Name', defaultVisible: false },
+  { key: 'motherName', label: 'Mother Name', defaultVisible: false },
+  { key: 'dob', label: 'DOB', defaultVisible: false },
+  { key: 'bloodGroup', label: 'Blood Group', defaultVisible: false },
+  { key: 'nid', label: 'NID / BRN', defaultVisible: false },
+  { key: 'district', label: 'District', defaultVisible: false },
+  { key: 'presentAddress', label: 'Present Address', defaultVisible: false },
+  { key: 'permanentAddress', label: 'Permanent Address', defaultVisible: false },
+  { key: 'leaveQuota', label: 'Quota (CL/EL/SL/FL)', defaultVisible: false },
+  { key: 'status', label: 'Status', defaultVisible: false },
+];
+
+interface DateCol {
+  dateKey: string;
+  dayLabel: string;
+  shortLabel: string;
+  isFriday: boolean;
+  isToday: boolean;
+}
 
 interface ComputedDayCell {
   code: DayCode;
@@ -59,7 +112,8 @@ interface ComputedEmployeeRow {
   emp: Employee;
   sectionLabel: string;
   dojFormatted: string;
-  days: Record<number, ComputedDayCell>;
+  salaryTypeLabel: string;
+  days: Record<string, ComputedDayCell>;
   presentDays: number;
   absentDays: number;
   lwpDays: number;
@@ -110,6 +164,10 @@ function mapLeaveCode(raw?: string | null): DayCode {
   return 'CL';
 }
 
+function getSalaryType(emp: Employee): 'monthly' | 'daily' {
+  return emp.privateInfo?.salary?.salaryType === 'daily' ? 'daily' : 'monthly';
+}
+
 export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = ({
   employees,
   attendanceLogs,
@@ -119,74 +177,126 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
   onSelectDayRecord,
 }) => {
   const bdToday = useMemo(() => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10), []);
+  const getDaysAgo = (n: number) => {
+    const d = new Date(Date.now() + 6 * 60 * 60 * 1000 - n * 86400000);
+    return d.toISOString().slice(0, 10);
+  };
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(bdToday.slice(0, 7)); // YYYY-MM
+  // Start Date -> End Date filter
+  const [fromDate, setFromDate] = useState<string>(`${bdToday.slice(0, 7)}-01`);
+  const [toDate, setToDate] = useState<string>(bdToday);
+
+  // Customizable Employee Profile Filters
   const [activeSheet, setActiveSheet] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [designationFilter, setDesignationFilter] = useState<string>('all');
+  const [districtFilter, setDistrictFilter] = useState<string>('all');
+  const [salaryTypeFilter, setSalaryTypeFilter] = useState<'all' | 'monthly' | 'daily'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'withAbsent' | 'withLeave' | 'withLate'>('all');
-  const [showFullProfileCols, setShowFullProfileCols] = useState<boolean>(false);
+
+  // Customizable Columns state
+  const [visibleCols, setVisibleCols] = useState<Record<ProfileColumnKey, boolean>>(() => {
+    const init = {} as Record<ProfileColumnKey, boolean>;
+    PROFILE_COLUMNS.forEach(c => {
+      init[c.key] = c.defaultVisible;
+    });
+    return init;
+  });
+  const [showColumnPicker, setShowColumnPicker] = useState<boolean>(false);
   const [showEmptySheets, setShowEmptySheets] = useState<boolean>(false);
   const [profileModalEmp, setProfileModalEmp] = useState<Employee | null>(null);
 
-  const shiftMonth = (delta: number) => {
-    const [y, m] = selectedMonth.split('-').map(Number);
-    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-    setSelectedMonth(d.toISOString().slice(0, 7));
-  };
+  // Build date columns from fromDate -> toDate (max 62 days)
+  const dateColumns = useMemo<DateCol[]>(() => {
+    if (!fromDate || !toDate) return [];
+    const start = new Date(`${fromDate}T00:00:00Z`);
+    const end = new Date(`${toDate}T00:00:00Z`);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return [];
 
-  const { year, monthNum, daysInMonth, monthTitle } = useMemo(() => {
-    const [y, m] = selectedMonth.split('-').map(Number);
-    const yr = y || 2026;
-    const mn = m || 1;
-    const total = new Date(Date.UTC(yr, mn, 0)).getUTCDate();
-    return {
-      year: yr,
-      monthNum: mn,
-      daysInMonth: total,
-      monthTitle: `${SHORT_MONTHS[mn - 1]}-${yr}`,
-    };
-  }, [selectedMonth]);
+    const actualStart = start <= end ? start : end;
+    const actualEnd = start <= end ? end : start;
+    const sameMonth =
+      actualStart.getUTCFullYear() === actualEnd.getUTCFullYear() &&
+      actualStart.getUTCMonth() === actualEnd.getUTCMonth();
 
-  const dayNumbers = useMemo(() => Array.from({ length: daysInMonth }, (_, i) => i + 1), [daysInMonth]);
+    const cols: DateCol[] = [];
+    const cur = new Date(actualStart);
+    let count = 0;
+    while (cur <= actualEnd && count < 62) {
+      const dateKey = cur.toISOString().slice(0, 10);
+      const dayNum = cur.getUTCDate();
+      const monShort = SHORT_MONTHS[cur.getUTCMonth()];
+      cols.push({
+        dateKey,
+        dayLabel: sameMonth ? String(dayNum) : `${dayNum} ${monShort}`,
+        shortLabel: `${String(dayNum).padStart(2, '0')}-${monShort}`,
+        isFriday: cur.getUTCDay() === 5,
+        isToday: dateKey === bdToday,
+      });
+      cur.setUTCDate(cur.getUTCDate() + 1);
+      count++;
+    }
+    return cols;
+  }, [fromDate, toDate, bdToday]);
 
-  // Index attendance logs by empId/deviceCode + dateKey for O(1) lookup
+  const rangeTitle = useMemo(() => {
+    return `${formatExcelDate(fromDate)} to ${formatExcelDate(toDate)}`;
+  }, [fromDate, toDate]);
+
+  // Unique Designations & Districts from onboarded employees
+  const uniqueDesignations = useMemo(() => {
+    const set = new Set<string>();
+    employees.forEach(e => {
+      const d = (e.employment?.designationName || '').trim();
+      if (d) set.add(d);
+    });
+    return Array.from(set).sort();
+  }, [employees]);
+
+  const uniqueDistricts = useMemo(() => {
+    const set = new Set<string>();
+    employees.forEach(e => {
+      const d = (e.homeDistrictId || '').trim();
+      if (d) set.add(d);
+    });
+    return Array.from(set).sort();
+  }, [employees]);
+
+  // Index attendance logs within range
   const logIndex = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
     for (const log of attendanceLogs) {
-      if (log.dateKey && log.dateKey.startsWith(selectedMonth)) {
+      if (log.dateKey && log.dateKey >= fromDate && log.dateKey <= toDate) {
         map.set(`${log.empId}__${log.dateKey}`, log);
       }
     }
     return map;
-  }, [attendanceLogs, selectedMonth]);
+  }, [attendanceLogs, fromDate, toDate]);
 
-  // Index holidays by date
   const holidaySet = useMemo(() => {
     const set = new Set<string>();
     for (const h of holidays) {
-      if (h.date && h.date.startsWith(selectedMonth)) {
+      if (h.date && h.date >= fromDate && h.date <= toDate) {
         set.add(h.date);
       }
     }
     return set;
-  }, [holidays, selectedMonth]);
+  }, [holidays, fromDate, toDate]);
 
-  // Pre-filter approved leaves in selected month
-  const monthLeaves = useMemo(
-    () => leaveRequests.filter(r => r.status === 'approved'),
-    [leaveRequests]
-  );
+  const monthLeaves = useMemo(() => leaveRequests.filter(r => r.status === 'approved'), [leaveRequests]);
 
-  // Compute Excel rows for all employees
+  // Compute Excel rows for all onboarded employees
   const allComputedRows = useMemo<ComputedEmployeeRow[]>(() => {
     return employees.map((emp, idx) => {
       const sectionLabel = getSectionTabKey(emp);
       const dojFormatted = formatExcelDate(emp.employment?.joinDate);
       const joinDate = emp.employment?.joinDate ? emp.employment.joinDate.slice(0, 10) : '';
-      const weeklyOffDay = emp.schedule?.weeklyOff?.weekday ?? 5; // Default Friday=5
+      const weeklyOffDay = emp.schedule?.weeklyOff?.weekday ?? 5;
       const customOffs = new Set(emp.schedule?.weeklyOff?.customDates || []);
+      const sType = getSalaryType(emp);
+      const salaryTypeLabel = sType === 'daily' ? 'Daily / Piece' : 'Monthly';
 
-      const days: Record<number, ComputedDayCell> = {};
+      const days: Record<string, ComputedDayCell> = {};
       let presentDays = 0;
       let absentDays = 0;
       let lwpDays = 0;
@@ -197,11 +307,9 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       let weeklyHoliday = 0;
       let lateDays = 0;
 
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dayStr = String(d).padStart(2, '0');
-        const dateKey = `${selectedMonth}-${dayStr}`;
-        const dateObj = new Date(`${dateKey}T00:00:00Z`);
-        const dow = dateObj.getUTCDay();
+      for (const col of dateColumns) {
+        const dateKey = col.dateKey;
+        const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
 
         const rec =
           logIndex.get(`${emp.empId}__${dateKey}`) ||
@@ -242,7 +350,6 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             tooltip = `${dateKey}: Absent`;
           }
         } else {
-          // Check approved leave request
           const approvedLeave = monthLeaves.find(
             lr => lr.empId === emp.empId && lr.fromDate <= dateKey && lr.toDate >= dateKey
           );
@@ -278,7 +385,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
           }
         }
 
-        days[d] = { code, record: rec, isLate, tooltip };
+        days[dateKey] = { code, record: rec, isLate, tooltip };
       }
 
       const totalPayableDays = presentDays + elDays + clDays + slDays + flDays + weeklyHoliday;
@@ -291,6 +398,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         emp,
         sectionLabel,
         dojFormatted,
+        salaryTypeLabel,
         days,
         presentDays,
         absentDays,
@@ -305,9 +413,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         remarks: remarkParts.join(' | '),
       };
     });
-  }, [employees, daysInMonth, selectedMonth, logIndex, monthLeaves, holidaySet, bdToday]);
+  }, [employees, dateColumns, logIndex, monthLeaves, holidaySet, bdToday]);
 
-  // Section tabs matching Excel workbook sheets
   const sheetCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const row of allComputedRows) {
@@ -322,7 +429,6 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       label: locale === 'bn' ? s.nameBn : s.nameEn,
       count: sheetCounts[s.nameEn] || 0,
     }));
-    // Include any extra section names present in employee records that aren't in CHARU_FACTORY_SECTIONS
     Object.keys(sheetCounts).forEach(k => {
       if (!base.some(b => b.key.toLowerCase() === k.toLowerCase())) {
         base.push({ key: k, label: k, count: sheetCounts[k] });
@@ -331,7 +437,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     return showEmptySheets ? base : base.filter(t => t.count > 0);
   }, [sheetCounts, locale, showEmptySheets]);
 
-  // Apply sheet tab, search, and status filters
+  // Apply all customizable filters
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allComputedRows
@@ -339,9 +445,24 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         if (activeSheet !== 'ALL' && row.sectionLabel.toLowerCase() !== activeSheet.toLowerCase()) {
           return false;
         }
+        if (
+          designationFilter !== 'all' &&
+          (row.emp.employment?.designationName || '').trim() !== designationFilter
+        ) {
+          return false;
+        }
+        if (districtFilter !== 'all' && (row.emp.homeDistrictId || '').trim() !== districtFilter) {
+          return false;
+        }
+        if (salaryTypeFilter !== 'all' && getSalaryType(row.emp) !== salaryTypeFilter) {
+          return false;
+        }
         if (statusFilter === 'active' && row.emp.status !== 'active') return false;
         if (statusFilter === 'withAbsent' && row.absentDays === 0) return false;
-        if (statusFilter === 'withLeave' && row.elDays + row.clDays + row.slDays + row.flDays + row.lwpDays === 0) {
+        if (
+          statusFilter === 'withLeave' &&
+          row.elDays + row.clDays + row.slDays + row.flDays + row.lwpDays === 0
+        ) {
           return false;
         }
         if (statusFilter === 'withLate' && row.lateDays === 0) return false;
@@ -355,7 +476,9 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             row.emp.employment?.designationName,
             row.sectionLabel,
             row.emp.phone,
+            row.emp.workEmail,
             row.emp.homeDistrictId,
+            row.emp.privateInfo?.nid || row.emp.nidOrBrn,
           ]
             .filter(Boolean)
             .join(' ')
@@ -365,22 +488,98 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         return true;
       })
       .map((row, i) => ({ ...row, slNo: i + 1 }));
-  }, [allComputedRows, activeSheet, statusFilter, searchQuery]);
+  }, [
+    allComputedRows,
+    activeSheet,
+    designationFilter,
+    districtFilter,
+    salaryTypeFilter,
+    statusFilter,
+    searchQuery,
+  ]);
 
-  // Build SheetJS worksheet matching "01. Attendance, Jan-26..xlsx"
+  const toggleColumn = (key: ProfileColumnKey) => {
+    setVisibleCols(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const setAllProfileColumns = (val: boolean) => {
+    const next = {} as Record<ProfileColumnKey, boolean>;
+    PROFILE_COLUMNS.forEach(c => {
+      next[c.key] = val ? true : c.defaultVisible;
+    });
+    setVisibleCols(next);
+  };
+
+  const resetAllFilters = () => {
+    setActiveSheet('ALL');
+    setSearchQuery('');
+    setDesignationFilter('all');
+    setDistrictFilter('all');
+    setSalaryTypeFilter('all');
+    setStatusFilter('all');
+  };
+
+  // Helper to get onboarding column text for export & display
+  const getProfileColValue = (row: ComputedEmployeeRow, key: ProfileColumnKey): string | number => {
+    const e = row.emp;
+    switch (key) {
+      case 'designation':
+        return e.employment?.designationName || '-';
+      case 'section':
+        return row.sectionLabel;
+      case 'doj':
+        return row.dojFormatted;
+      case 'salaryType':
+        return row.salaryTypeLabel;
+      case 'grossSalary':
+        return e.privateInfo?.salary?.gross || 0;
+      case 'devicePin':
+        return e.deviceCode || '-';
+      case 'phone':
+        return e.phone || '-';
+      case 'email':
+        return e.workEmail || '-';
+      case 'fatherName':
+        return e.fatherNameBn || e.privateInfo?.family?.[0]?.name || '-';
+      case 'motherName':
+        return e.motherNameBn || e.privateInfo?.family?.[1]?.name || '-';
+      case 'dob':
+        return e.dob || '-';
+      case 'bloodGroup':
+        return e.privateInfo?.bloodGroup || '-';
+      case 'nid':
+        return e.privateInfo?.nid || e.nidOrBrn || '-';
+      case 'district':
+        return e.homeDistrictId || '-';
+      case 'presentAddress':
+        return e.address?.present?.details || e.presentAddressText || '-';
+      case 'permanentAddress':
+        return e.address?.permanent?.details || '-';
+      case 'leaveQuota':
+        return e.proRataLeaves
+          ? `${e.proRataLeaves.CL}/${e.proRataLeaves.EL}/${e.proRataLeaves.SL}/${e.proRataLeaves.FL}`
+          : '10/16/14/13';
+      case 'status':
+        return e.status || 'active';
+      default:
+        return '';
+    }
+  };
+
+  // Build SheetJS worksheet matching "01. Attendance, Jan-26..xlsx" + customized onboarding columns
   const buildAttendanceWorksheet = (rows: ComputedEmployeeRow[], sheetTitle: string) => {
     const aoa: Array<Array<string | number>> = [];
     aoa.push(['Charu Ceramic Industries Ltd.']);
-    aoa.push([`Attendance, ${monthTitle} — ${sheetTitle}`]);
+    aoa.push([`Attendance, ${rangeTitle} — ${sheetTitle}`]);
+
+    const activeProfileCols = PROFILE_COLUMNS.filter(c => c.key !== 'photo' && visibleCols[c.key]);
 
     const header: Array<string | number> = [
       'SL No',
       'ID',
       'Name',
-      'Designation',
-      'Section',
-      'DOJ',
-      ...dayNumbers,
+      ...activeProfileCols.map(c => c.label),
+      ...dateColumns.map(d => d.dayLabel),
       'Present (Days)',
       'Absent (Days)',
       'LWP (Days)',
@@ -395,14 +594,13 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     aoa.push(header);
 
     rows.forEach((r, idx) => {
-      const dayCells = dayNumbers.map(d => r.days[d]?.code || '');
+      const profileVals = activeProfileCols.map(c => getProfileColValue(r, c.key));
+      const dayCells = dateColumns.map(col => r.days[col.dateKey]?.code || '');
       aoa.push([
         idx + 1,
         r.emp.empId,
         r.emp.nameEn || r.emp.nameBn,
-        r.emp.employment?.designationName || '',
-        r.sectionLabel,
-        r.dojFormatted,
+        ...profileVals,
         ...dayCells,
         r.presentDays,
         r.absentDays,
@@ -422,10 +620,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       { wch: 6 },
       { wch: 10 },
       { wch: 24 },
-      { wch: 22 },
-      { wch: 18 },
-      { wch: 12 },
-      ...dayNumbers.map(() => ({ wch: 4.5 })),
+      ...activeProfileCols.map(c => ({ wch: c.key === 'presentAddress' || c.key === 'permanentAddress' ? 28 : 16 })),
+      ...dateColumns.map(() => ({ wch: 5.5 })),
       { wch: 13 },
       { wch: 13 },
       { wch: 11 },
@@ -440,7 +636,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     return ws;
   };
 
-  // Build Onboarding Profile Master Sheet
+  // Build Full Onboarding Profile Master Sheet
   const buildProfilesWorksheet = (rows: ComputedEmployeeRow[]) => {
     const aoa: Array<Array<string | number>> = [];
     aoa.push(['Charu Ceramic Industries Ltd. — Employee Onboarding Master Profiles']);
@@ -454,6 +650,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       'Section',
       'Department',
       'DOJ',
+      'Salary Type',
+      'Gross Salary',
       'Status',
       'Phone',
       'Work Email',
@@ -465,7 +663,6 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       'District',
       'Present Address',
       'Permanent Address',
-      'Gross Salary',
       'CL Quota',
       'EL Quota',
       'SL Quota',
@@ -484,6 +681,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         r.sectionLabel,
         e.employment?.deptName || '',
         r.dojFormatted,
+        r.salaryTypeLabel,
+        e.privateInfo?.salary?.gross || 0,
         e.status || 'active',
         e.phone || '',
         e.workEmail || '',
@@ -495,7 +694,6 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         e.homeDistrictId || '',
         e.address?.present?.details || e.presentAddressText || '',
         e.address?.permanent?.details || '',
-        e.privateInfo?.salary?.gross || 0,
         e.proRataLeaves?.CL ?? 10,
         e.proRataLeaves?.EL ?? 16,
         e.proRataLeaves?.SL ?? 14,
@@ -504,28 +702,27 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     });
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = Array.from({ length: 25 }, (_, i) => ({ wch: i === 3 || i === 4 || i >= 18 ? 24 : 14 }));
+    ws['!cols'] = Array.from({ length: 26 }, (_, i) => ({ wch: i === 3 || i === 4 || i >= 20 ? 24 : 14 }));
     return ws;
   };
 
   const handleExportCurrent = () => {
     const wb = XLSX.utils.book_new();
-    const sheetName = activeSheet === 'ALL' ? 'All Employees' : activeSheet.slice(0, 31);
+    const sheetName = activeSheet === 'ALL' ? 'Filtered Attendance' : activeSheet.slice(0, 31);
     XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet(filteredRows, sheetName), sheetName);
     XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(filteredRows), 'Onboarding Profiles');
-    XLSX.writeFile(wb, `Attendance_${monthTitle}_${sheetName.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`);
+    XLSX.writeFile(wb, `Attendance_${fromDate}_to_${toDate}_${sheetName.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`);
   };
 
   const handleExportMultiSheet = () => {
     const wb = XLSX.utils.book_new();
     const grouped = new Map<string, ComputedEmployeeRow[]>();
-    for (const row of allComputedRows) {
+    for (const row of filteredRows) {
       const list = grouped.get(row.sectionLabel) || [];
       list.push(row);
       grouped.set(row.sectionLabel, list);
     }
 
-    // Order sheets: HO first, then CHARU_FACTORY_SECTIONS order, then any remaining
     const orderedKeys: string[] = [];
     for (const sec of CHARU_FACTORY_SECTIONS) {
       if (grouped.has(sec.nameEn)) orderedKeys.push(sec.nameEn);
@@ -546,8 +743,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         );
       }
     }
-    XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(allComputedRows), 'Onboarding Profiles');
-    XLSX.writeFile(wb, `Charu_Attendance_${monthTitle}_All_Sections.xlsx`);
+    XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(filteredRows), 'Onboarding Profiles');
+    XLSX.writeFile(wb, `Charu_Attendance_${fromDate}_to_${toDate}_All_Sections.xlsx`);
   };
 
   const getCellStyle = (code: DayCode, isLate?: boolean) => {
@@ -577,6 +774,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     }
   };
 
+  const activeProfileCols = PROFILE_COLUMNS.filter(c => c.key !== 'photo' && visibleCols[c.key]);
+
   return (
     <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden">
       {/* Top Corporate Excel Header */}
@@ -591,8 +790,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             </h3>
             <p className="text-[11px] text-white/70">
               {locale === 'bn'
-                ? `হাজিরা শীট: ${monthTitle} • অনবোর্ডিং প্রোফাইল ও লাইভ বায়োমেট্রিক ডেটা ভিত্তিক`
-                : `Attendance Sheet: ${monthTitle} • Linked to Onboarding Profiles & Live Biometrics`}
+                ? `তারিখ রেঞ্জ: ${rangeTitle} • অনবোর্ডিং প্রোফাইল ও লাইভ বায়োমেট্রিক ডেটা ভিত্তিক`
+                : `Date Range: ${rangeTitle} • Linked to Onboarding Profiles & Live Biometrics`}
             </p>
           </div>
         </div>
@@ -618,99 +817,249 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         </div>
       </div>
 
-      {/* Filter & Controls Toolbar */}
-      <div className="p-4 bg-[#FAF6F2] border-b border-[#EDE4DC] flex flex-wrap items-center justify-between gap-3">
+      {/* Start Date -> End Date & Presets Bar */}
+      <div className="px-4 py-3 bg-[#FBF6F2] border-b border-[#EDE4DC] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Month Selector */}
-          <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-[#EDE4DC] shadow-2xs">
-            <button
-              type="button"
-              onClick={() => shiftMonth(-1)}
-              className="p-1 hover:bg-[#FAF6F2] rounded-lg"
-              title="Previous Month"
-            >
-              <ChevronLeft className="w-3.5 h-3.5 text-[#78686A]" />
-            </button>
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#78686A]">
+            <Calendar className="w-3.5 h-3.5 text-[#EC1C24]" />
+            <span>{locale === 'bn' ? 'তারিখ রেঞ্জ:' : 'Date Range:'}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-[#EDE4DC] shadow-2xs">
+            <span className="text-[10px] uppercase font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শুরু' : 'Start'}</span>
             <input
-              type="month"
-              value={selectedMonth}
-              onChange={e => e.target.value && setSelectedMonth(e.target.value)}
+              type="date"
+              value={fromDate}
+              max={toDate || bdToday}
+              onChange={e => e.target.value && setFromDate(e.target.value)}
               className="text-xs font-bold text-[#2A1A1B] bg-transparent focus:outline-none cursor-pointer"
             />
-            <button
-              type="button"
-              onClick={() => shiftMonth(1)}
-              className="p-1 hover:bg-[#FAF6F2] rounded-lg"
-              title="Next Month"
-            >
-              <ChevronRight className="w-3.5 h-3.5 text-[#78686A]" />
-            </button>
           </div>
-
-          {/* Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+          <span className="text-xs font-bold text-[#8C7B7C]">→</span>
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-[#EDE4DC] shadow-2xs">
+            <span className="text-[10px] uppercase font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শেষ' : 'End'}</span>
             <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder={locale === 'bn' ? 'আইডি, নাম, পদবি, সেকশন...' : 'Search ID, Name, Designation...'}
-              className="pl-8 pr-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] w-48 sm:w-56"
+              type="date"
+              value={toDate}
+              min={fromDate}
+              onChange={e => e.target.value && setToDate(e.target.value)}
+              className="text-xs font-bold text-[#2A1A1B] bg-transparent focus:outline-none cursor-pointer"
             />
           </div>
 
-          {/* Section Dropdown Filter */}
-          <div className="flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-[#8C7B7C]" />
-            <select
-              value={activeSheet}
-              onChange={e => setActiveSheet(e.target.value)}
-              className="px-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
-            >
-              <option value="ALL">
-                {locale === 'bn' ? `সকল সেকশন (${allComputedRows.length})` : `All Sections (${allComputedRows.length})`}
-              </option>
-              {CHARU_FACTORY_SECTIONS.map(sec => (
-                <option key={sec.id} value={sec.nameEn}>
-                  {sec.nameEn} ({sheetCounts[sec.nameEn] || 0})
-                </option>
-              ))}
-            </select>
+          {/* Quick Presets */}
+          <div className="flex flex-wrap items-center gap-1 pl-1">
+            {[
+              { label: locale === 'bn' ? 'আজ' : 'Today', from: bdToday, to: bdToday },
+              { label: locale === 'bn' ? '৭ দিন' : '7 Days', from: getDaysAgo(6), to: bdToday },
+              { label: locale === 'bn' ? '১৫ দিন' : '15 Days', from: getDaysAgo(14), to: bdToday },
+              {
+                label: locale === 'bn' ? 'চলতি মাস' : 'This Month',
+                from: `${bdToday.slice(0, 7)}-01`,
+                to: bdToday,
+              },
+              {
+                label: locale === 'bn' ? 'পূর্ণ মাস' : 'Full Month',
+                from: `${fromDate.slice(0, 7)}-01`,
+                to: (() => {
+                  const [y, m] = fromDate.slice(0, 7).split('-').map(Number);
+                  const last = new Date(Date.UTC(y || 2026, m || 1, 0)).toISOString().slice(0, 10);
+                  return last;
+                })(),
+              },
+            ].map(preset => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setFromDate(preset.from);
+                  setToDate(preset.to);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  fromDate === preset.from && toDate === preset.to
+                    ? 'bg-[#EC1C24] text-white shadow-2xs'
+                    : 'bg-white border border-[#EDE4DC] text-[#78686A] hover:bg-[#F2ECE6]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
-
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value as any)}
-            className="px-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
-          >
-            <option value="all">{locale === 'bn' ? 'সকল স্ট্যাটাস' : 'All Status'}</option>
-            <option value="active">{locale === 'bn' ? 'শুধু সক্রিয় (Active)' : 'Active Only'}</option>
-            <option value="withAbsent">{locale === 'bn' ? 'অনুপস্থিত আছে (A > 0)' : 'Has Absences (A > 0)'}</option>
-            <option value="withLeave">{locale === 'bn' ? 'ছুটি আছে (Leave > 0)' : 'Has Leave'}</option>
-            <option value="withLate">{locale === 'bn' ? 'দেরি আছে (Late > 0)' : 'Has Late'}</option>
-          </select>
         </div>
 
-        {/* Toggle Full Onboarding Info Columns */}
-        <div className="flex items-center gap-2">
+        {/* Customize Profile Columns Button */}
+        <div className="relative flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowFullProfileCols(v => !v)}
+            onClick={() => setShowColumnPicker(v => !v)}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
-              showFullProfileCols
+              showColumnPicker
                 ? 'bg-[#2A1A1B] text-white border-[#2A1A1B]'
                 : 'bg-white text-[#2A1A1B] border-[#EDE4DC] hover:bg-[#F2ECE6]'
             }`}
           >
-            {showFullProfileCols ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>{locale === 'bn' ? 'সম্পূর্ণ অনবোর্ডিং তথ্য' : 'Full Onboarding Info'}</span>
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#EC1C24]" />
+            <span>{locale === 'bn' ? 'কাস্টমাইজ প্রোফাইল কলাম' : 'Customize Profile Columns'}</span>
           </button>
 
           <span className="text-xs font-bold text-[#78686A] bg-white px-2.5 py-1.5 rounded-xl border border-[#EDE4DC]">
             {locale === 'bn' ? 'মোট সারি:' : 'Rows:'} {formatLocalizedNumber(filteredRows.length, locale)}
           </span>
+
+          {showColumnPicker && (
+            <div className="absolute right-0 top-10 z-50 w-72 bg-white rounded-2xl border border-[#EDE4DC] shadow-2xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-2">
+                <span className="text-xs font-extrabold text-[#2A1A1B]">
+                  {locale === 'bn' ? 'অনবোর্ডিং প্রোফাইল কলাম' : 'Onboarding Profile Columns'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowColumnPicker(false)}
+                  className="text-[#8C7B7C] hover:text-[#2A1A1B] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAllProfileColumns(true)}
+                  className="flex-1 py-1 bg-[#15803D] text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                >
+                  {locale === 'bn' ? 'সব তথ্য দেখান' : 'Show All'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllProfileColumns(false)}
+                  className="flex-1 py-1 bg-[#FAF6F2] text-[#2A1A1B] border border-[#EDE4DC] rounded-lg text-[10px] font-bold cursor-pointer"
+                >
+                  {locale === 'bn' ? 'ডিফল্ট এক্সেল' : 'Excel Default'}
+                </button>
+              </div>
+
+              <div className="max-h-64 overflow-y-auto grid grid-cols-1 gap-1 text-xs">
+                {PROFILE_COLUMNS.map(col => (
+                  <label
+                    key={col.key}
+                    className="flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[#FAF6F2] cursor-pointer"
+                  >
+                    <span className="font-semibold text-[#2A1A1B]">{col.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleColumn(col.key)}
+                      className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                        visibleCols[col.key]
+                          ? 'bg-[#EC1C24] border-[#EC1C24] text-white'
+                          : 'bg-white border-[#D6C7BC]'
+                      }`}
+                    >
+                      {visibleCols[col.key] && <Check className="w-3 h-3" />}
+                    </button>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
+      </div>
+
+      {/* Customizable Employee Profile Filters Toolbar */}
+      <div className="px-4 py-3 bg-[#FAF6F2] border-b border-[#EDE4DC] flex flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder={locale === 'bn' ? 'আইডি, পিন, নাম, ফোন, এনআইডি...' : 'Search ID, PIN, Name, Phone, NID...'}
+            className="pl-8 pr-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] w-48 sm:w-56"
+          />
+        </div>
+
+        {/* Section Filter */}
+        <select
+          value={activeSheet}
+          onChange={e => setActiveSheet(e.target.value)}
+          className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+        >
+          <option value="ALL">
+            {locale === 'bn' ? `সকল সেকশন (${allComputedRows.length})` : `All Sections (${allComputedRows.length})`}
+          </option>
+          {CHARU_FACTORY_SECTIONS.map(sec => (
+            <option key={sec.id} value={sec.nameEn}>
+              {sec.nameEn} ({sheetCounts[sec.nameEn] || 0})
+            </option>
+          ))}
+        </select>
+
+        {/* Designation Filter */}
+        <select
+          value={designationFilter}
+          onChange={e => setDesignationFilter(e.target.value)}
+          className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] max-w-[170px]"
+        >
+          <option value="all">{locale === 'bn' ? 'সকল পদবি (Designation)' : 'All Designations'}</option>
+          {uniqueDesignations.map(d => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+
+        {/* District Filter */}
+        <select
+          value={districtFilter}
+          onChange={e => setDistrictFilter(e.target.value)}
+          className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+        >
+          <option value="all">{locale === 'bn' ? 'সকল জেলা (District)' : 'All Districts'}</option>
+          {uniqueDistricts.map(d => (
+            <option key={d} value={d} className="capitalize">
+              {d}
+            </option>
+          ))}
+        </select>
+
+        {/* Salary Type Filter (2 Salary Types) */}
+        <select
+          value={salaryTypeFilter}
+          onChange={e => setSalaryTypeFilter(e.target.value as any)}
+          className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+        >
+          <option value="all">{locale === 'bn' ? 'সকল বেতনের ধরন' : 'All Salary Types'}</option>
+          <option value="monthly">{locale === 'bn' ? 'মাসিক বেতন (Monthly)' : 'Monthly Salary'}</option>
+          <option value="daily">{locale === 'bn' ? 'দৈনিক / প্রোডাকশন (Daily)' : 'Daily / Piece-Rate'}</option>
+        </select>
+
+        {/* Attendance Status Filter */}
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value as any)}
+          className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+        >
+          <option value="all">{locale === 'bn' ? 'সকল স্ট্যাটাস' : 'All Status'}</option>
+          <option value="active">{locale === 'bn' ? 'শুধু সক্রিয় (Active)' : 'Active Only'}</option>
+          <option value="withAbsent">{locale === 'bn' ? 'অনুপস্থিত আছে (A > 0)' : 'Has Absences (A > 0)'}</option>
+          <option value="withLeave">{locale === 'bn' ? 'ছুটি আছে (Leave > 0)' : 'Has Leave'}</option>
+          <option value="withLate">{locale === 'bn' ? 'দেরি আছে (Late > 0)' : 'Has Late'}</option>
+        </select>
+
+        {(activeSheet !== 'ALL' ||
+          searchQuery ||
+          designationFilter !== 'all' ||
+          districtFilter !== 'all' ||
+          salaryTypeFilter !== 'all' ||
+          statusFilter !== 'all') && (
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-[#EC1C24] rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>{locale === 'bn' ? 'রিসেট' : 'Reset'}</span>
+          </button>
+        )}
       </div>
 
       {/* Excel Workbook Sheet Tabs (HO, Admin, Casting, Kiln, etc.) */}
@@ -768,45 +1117,38 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
               <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[78px] sticky left-[46px] z-30 bg-[#FBF6F2]">
                 ID
               </th>
-              <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[175px] sticky left-[124px] z-30 bg-[#FBF6F2] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+              <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[190px] sticky left-[124px] z-30 bg-[#FBF6F2] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
                 Name
               </th>
-              <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[140px]">Designation</th>
-              <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[115px]">Section</th>
-              <th className="p-2 border-r border-[#EDE4DC] text-center min-w-[92px]">DOJ</th>
 
-              {showFullProfileCols && (
-                <>
-                  <th className="p-2 border-r border-[#EDE4DC] text-center min-w-[80px] bg-amber-50/70">Device PIN</th>
-                  <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[105px] bg-amber-50/70">Phone</th>
-                  <th className="p-2 border-r border-[#EDE4DC] text-center min-w-[65px] bg-amber-50/70">Blood</th>
-                  <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[110px] bg-amber-50/70">NID</th>
-                  <th className="p-2 border-r border-[#EDE4DC] text-left min-w-[95px] bg-amber-50/70">District</th>
-                  <th className="p-2 border-r border-[#EDE4DC] text-center min-w-[105px] bg-amber-50/70">
-                    Quota (CL/EL/SL/FL)
-                  </th>
-                </>
-              )}
+              {activeProfileCols.map(col => (
+                <th
+                  key={col.key}
+                  className={`p-2 border-r border-[#EDE4DC] text-left whitespace-nowrap ${
+                    ['designation', 'section', 'doj'].includes(col.key)
+                      ? 'bg-[#FBF6F2]'
+                      : 'bg-amber-50/70'
+                  }`}
+                >
+                  {col.label}
+                </th>
+              ))}
 
-              {dayNumbers.map(d => {
-                const dateKey = `${selectedMonth}-${String(d).padStart(2, '0')}`;
-                const isFri = new Date(`${dateKey}T00:00:00Z`).getUTCDay() === 5;
-                const isToday = dateKey === bdToday;
-                return (
-                  <th
-                    key={d}
-                    className={`p-1.5 border-r border-[#EDE4DC] text-center min-w-[34px] ${
-                      isToday
-                        ? 'bg-[#EC1C24] text-white'
-                        : isFri
-                        ? 'bg-slate-200/80 text-slate-700'
-                        : ''
-                    }`}
-                  >
-                    {d}
-                  </th>
-                );
-              })}
+              {dateColumns.map(col => (
+                <th
+                  key={col.dateKey}
+                  title={col.dateKey}
+                  className={`p-1.5 border-r border-[#EDE4DC] text-center min-w-[36px] whitespace-nowrap ${
+                    col.isToday
+                      ? 'bg-[#EC1C24] text-white'
+                      : col.isFriday
+                      ? 'bg-slate-200/80 text-slate-700'
+                      : ''
+                  }`}
+                >
+                  {col.dayLabel}
+                </th>
+              ))}
 
               <th className="p-2 border-r border-[#EDE4DC] text-center min-w-[68px] bg-emerald-50 text-emerald-900">
                 Present (Days)
@@ -843,7 +1185,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             {filteredRows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={16 + dayNumbers.length + (showFullProfileCols ? 6 : 0)}
+                  colSpan={13 + activeProfileCols.length + dateColumns.length}
                   className="p-10 text-center text-xs text-[#8C7B7C]"
                 >
                   {locale === 'bn'
@@ -864,67 +1206,72 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
                     <button
                       type="button"
                       onClick={() => setProfileModalEmp(row.emp)}
-                      className="text-left group flex items-center gap-1.5 w-full cursor-pointer"
+                      className="text-left group flex items-center gap-2 w-full cursor-pointer"
                       title={locale === 'bn' ? 'সম্পূর্ণ অনবোর্ডিং প্রোফাইল দেখুন' : 'View Full Onboarding Profile'}
                     >
-                      <span className="font-bold text-[#2A1A1B] group-hover:text-[#EC1C24] truncate max-w-[145px]">
+                      {visibleCols.photo && (
+                        <img
+                          src={
+                            row.emp.photoUrl ||
+                            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'
+                          }
+                          alt={row.emp.nameEn}
+                          className="w-6 h-6 rounded-full object-cover border border-[#EDE4DC] shrink-0"
+                        />
+                      )}
+                      <span className="font-bold text-[#2A1A1B] group-hover:text-[#EC1C24] truncate max-w-[140px]">
                         {row.emp.nameEn || row.emp.nameBn}
                       </span>
                       <User className="w-3 h-3 text-[#8C7B7C] opacity-0 group-hover:opacity-100 shrink-0" />
                     </button>
                   </td>
-                  <td className="p-2 border-r border-[#EDE4DC] text-[#5C4E4F] truncate max-w-[160px]">
-                    {row.emp.employment?.designationName || '-'}
-                  </td>
-                  <td className="p-2 border-r border-[#EDE4DC] font-semibold text-[#2A1A1B] whitespace-nowrap">
-                    {row.sectionLabel}
-                  </td>
-                  <td className="p-2 border-r border-[#EDE4DC] text-center font-mono text-[#5C4E4F] whitespace-nowrap">
-                    {row.dojFormatted}
-                  </td>
 
-                  {showFullProfileCols && (
-                    <>
-                      <td className="p-2 border-r border-[#EDE4DC] text-center font-mono bg-amber-50/30">
-                        {row.emp.deviceCode || '-'}
-                      </td>
-                      <td className="p-2 border-r border-[#EDE4DC] font-mono bg-amber-50/30">
-                        {row.emp.phone || '-'}
-                      </td>
-                      <td className="p-2 border-r border-[#EDE4DC] text-center font-bold bg-amber-50/30">
-                        {row.emp.privateInfo?.bloodGroup || '-'}
-                      </td>
-                      <td className="p-2 border-r border-[#EDE4DC] font-mono bg-amber-50/30">
-                        {row.emp.privateInfo?.nid || row.emp.nidOrBrn || '-'}
-                      </td>
-                      <td className="p-2 border-r border-[#EDE4DC] capitalize bg-amber-50/30">
-                        {row.emp.homeDistrictId || '-'}
-                      </td>
-                      <td className="p-2 border-r border-[#EDE4DC] text-center font-mono bg-amber-50/30">
-                        {row.emp.proRataLeaves
-                          ? `${row.emp.proRataLeaves.CL}/${row.emp.proRataLeaves.EL}/${row.emp.proRataLeaves.SL}/${row.emp.proRataLeaves.FL}`
-                          : '10/16/14/13'}
-                      </td>
-                    </>
-                  )}
+                  {activeProfileCols.map(col => (
+                    <td
+                      key={col.key}
+                      className={`p-2 border-r border-[#EDE4DC] whitespace-nowrap ${
+                        ['designation', 'section', 'doj'].includes(col.key)
+                          ? 'text-[#5C4E4F]'
+                          : 'bg-amber-50/20 text-[#2A1A1B]'
+                      } ${col.key === 'doj' || col.key === 'devicePin' || col.key === 'nid' ? 'font-mono' : ''}`}
+                    >
+                      {col.key === 'salaryType' ? (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            getSalaryType(row.emp) === 'daily'
+                              ? 'bg-orange-100 text-orange-800'
+                              : 'bg-blue-100 text-blue-800'
+                          }`}
+                        >
+                          {row.salaryTypeLabel}
+                        </span>
+                      ) : col.key === 'grossSalary' ? (
+                        `৳ ${Number(getProfileColValue(row, col.key)).toLocaleString()}`
+                      ) : (
+                        <span className="truncate block max-w-[190px]">
+                          {String(getProfileColValue(row, col.key))}
+                        </span>
+                      )}
+                    </td>
+                  ))}
 
-                  {dayNumbers.map(d => {
-                    const cell = row.days[d];
+                  {dateColumns.map(col => {
+                    const cell = row.days[col.dateKey];
                     return (
                       <td
-                        key={d}
+                        key={col.dateKey}
                         onClick={() => {
-                          if (cell.record && onSelectDayRecord) {
+                          if (cell?.record && onSelectDayRecord) {
                             onSelectDayRecord(cell.record);
                           }
                         }}
-                        title={cell.tooltip}
+                        title={cell?.tooltip || col.dateKey}
                         className={`p-1 border-r text-center font-mono text-[10px] select-none ${getCellStyle(
-                          cell.code,
-                          cell.isLate
-                        )} ${cell.record && onSelectDayRecord ? 'cursor-pointer hover:opacity-80' : ''}`}
+                          cell?.code || '',
+                          cell?.isLate
+                        )} ${cell?.record && onSelectDayRecord ? 'cursor-pointer hover:opacity-80' : ''}`}
                       >
-                        {cell.code}
+                        {cell?.code || ''}
                       </td>
                     );
                   })}
@@ -986,7 +1333,10 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             <div className="bg-[#0D0D0D] p-5 text-white flex items-center justify-between border-b-2 border-[#EC1C24]">
               <div className="flex items-center gap-3">
                 <img
-                  src={profileModalEmp.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'}
+                  src={
+                    profileModalEmp.photoUrl ||
+                    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'
+                  }
                   alt={profileModalEmp.nameEn}
                   className="w-12 h-12 rounded-2xl object-cover border-2 border-[#EC1C24]"
                 />
@@ -1014,12 +1364,18 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
                 <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#EDE4DC] space-y-1.5">
                   <div className="font-extrabold text-[#EC1C24] flex items-center gap-1.5">
                     <Briefcase className="w-3.5 h-3.5" />
-                    <span>{locale === 'bn' ? 'চাকরি ও সেকশন তথ্য' : 'Employment & Section'}</span>
+                    <span>{locale === 'bn' ? 'চাকরি ও বেতন তথ্য' : 'Employment & Salary'}</span>
                   </div>
                   <div><span className="text-[#8C7B7C]">Designation:</span> <strong>{profileModalEmp.employment?.designationName || '-'}</strong></div>
                   <div><span className="text-[#8C7B7C]">Section:</span> <strong>{getSectionTabKey(profileModalEmp)}</strong></div>
-                  <div><span className="text-[#8C7B7C]">Department:</span> <strong>{profileModalEmp.employment?.deptName || '-'}</strong></div>
                   <div><span className="text-[#8C7B7C]">DOJ:</span> <strong>{formatExcelDate(profileModalEmp.employment?.joinDate)}</strong></div>
+                  <div>
+                    <span className="text-[#8C7B7C]">Salary:</span>{' '}
+                    <strong>
+                      ৳ {(profileModalEmp.privateInfo?.salary?.gross || 0).toLocaleString()} (
+                      {getSalaryType(profileModalEmp) === 'daily' ? 'Daily / Piece-Rate' : 'Monthly'})
+                    </strong>
+                  </div>
                   <div><span className="text-[#8C7B7C]">Status:</span> <strong className="uppercase">{profileModalEmp.status}</strong></div>
                 </div>
 

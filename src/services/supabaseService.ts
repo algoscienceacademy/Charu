@@ -48,7 +48,18 @@ export async function fetchUserProfile(userId: string): Promise<UserSession | nu
     .eq('id', userId)
     .single();
   if (error || !data) return null;
-  return mapProfileRowToUserSession(data);
+  const session = mapProfileRowToUserSession(data);
+  if (data.emp_id) {
+    const { data: empRow } = await supabase
+      .from('employees')
+      .select('photo_url')
+      .eq('emp_id', data.emp_id)
+      .maybeSingle();
+    if (empRow?.photo_url && !empRow.photo_url.includes('1507003211169')) {
+      session.avatarUrl = empRow.photo_url;
+    }
+  }
+  return session;
 }
 
 export async function fetchAllProfiles(): Promise<UserSession[]> {
@@ -378,6 +389,13 @@ export async function upsertEmployee(emp: Employee) {
     updated_at: new Date().toISOString(),
   });
   if (error) throw error;
+  if (emp.photoUrl && !emp.photoUrl.includes('1507003211169')) {
+    await supabase
+      .from('profiles')
+      .update({ avatar_url: emp.photoUrl, updated_at: new Date().toISOString() })
+      .eq('emp_id', emp.empId)
+      .then(() => {}, () => {});
+  }
 }
 
 // ============================================================================

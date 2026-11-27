@@ -313,6 +313,19 @@ export default function App() {
     );
   }, [isAuthenticated]);
 
+  // Sync logged-in user's avatarUrl with their onboarding employee photoUrl
+  useEffect(() => {
+    if (!currentUser.empId || employees.length === 0) return;
+    const matched = employees.find(e => e.empId === currentUser.empId);
+    if (
+      matched?.photoUrl &&
+      !matched.photoUrl.includes('1507003211169') &&
+      matched.photoUrl !== currentUser.avatarUrl
+    ) {
+      setCurrentUser(prev => ({ ...prev, avatarUrl: matched.photoUrl }));
+    }
+  }, [employees, currentUser.empId, currentUser.avatarUrl]);
+
   // Adjustment Modal State
   const [adjModalOpen, setAdjModalOpen] = useState<boolean>(false);
   const [adjModalRecord, setAdjModalRecord] = useState<AttendanceRecord | null>(null);
@@ -1515,10 +1528,16 @@ export default function App() {
                 locale={locale}
                 onAddEmployee={newEmp => {
                   setEmployees(prev => [newEmp, ...prev]);
+                  if (newEmp.empId === currentUser.empId && newEmp.photoUrl) {
+                    setCurrentUser(prev => ({ ...prev, avatarUrl: newEmp.photoUrl }));
+                  }
                   upsertEmployee(newEmp).catch(console.error);
                 }}
                 onUpdateEmployee={updatedEmp => {
                   setEmployees(prev => prev.map(e => (e.empId === updatedEmp.empId ? updatedEmp : e)));
+                  if (updatedEmp.empId === currentUser.empId && updatedEmp.photoUrl) {
+                    setCurrentUser(prev => ({ ...prev, avatarUrl: updatedEmp.photoUrl }));
+                  }
                   upsertEmployee(updatedEmp).catch(console.error);
                 }}
                 onDeleteEmployee={empId => {

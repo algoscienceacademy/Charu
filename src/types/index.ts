@@ -105,7 +105,7 @@ export interface Employee {
     };
     family: Array<{ name: string; relation: string; phone: string }>;
     emergencyContact: { name: string; phone: string };
-    salary: { gross: number; basic: number; structureId: string };
+    salary: { gross: number; basic: number; structureId: string; salaryType?: 'monthly' | 'daily' };
   };
   isActive: boolean;
   searchKeywords?: string[];
