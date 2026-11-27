@@ -1408,7 +1408,13 @@ export default function App() {
               <AnalyticsDashboard
                 locale={locale}
                 currentRole={currentUser.role}
+                currentEmpId={currentUser.empId}
                 employees={employees}
+                attendanceLogs={attendanceLogs}
+                leaveRequests={leaveRequests}
+                overtimeRecords={overtimeRecords}
+                adjustments={adjustments}
+                onNavigate={nav => setActiveNav(nav as any)}
               />
             )}
 

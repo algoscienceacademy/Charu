@@ -1,795 +1,746 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * Charu HCM — Analytics Dashboards ("Noir Cockpit")
- * Conforms to PRD §5.14, UI-Spec §18, and Schema.md §11
+ *
+ * Charu HCM — Live Executive HR Analytics & Workforce Health
+ * 100% Real Supabase Data (Zero Demo/Mock Data)
+ * Minimalist, Interactive & Insightful HR Findings Dashboard
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  TrendingUp,
-  TrendingDown,
-  Calendar,
+  Users,
+  CheckCircle2,
   Clock,
-  Award,
   AlertTriangle,
-  CheckCircle,
-  FileText,
-  UserCheck,
-  ChevronRight,
-  ShieldAlert,
-  Flame,
-  Activity,
-  BarChart3,
-  PieChart,
+  Award,
+  Building2,
+  Calendar,
+  TrendingUp,
+  ArrowUpRight,
+  Search,
+  RotateCcw,
+  Wallet,
 } from 'lucide-react';
-import { Locale, Role, Employee } from '../types';
+import {
+  AttendanceAdjustment,
+  AttendanceRecord,
+  Employee,
+  LeaveRequest,
+  Locale,
+  OvertimeRecord,
+  Role,
+} from '../types';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
 
 interface AnalyticsDashboardProps {
   locale: Locale;
   currentRole: Role;
+  currentEmpId?: string;
   employees: Employee[];
+  attendanceLogs?: AttendanceRecord[];
+  leaveRequests?: LeaveRequest[];
+  overtimeRecords?: OvertimeRecord[];
+  adjustments?: AttendanceAdjustment[];
+  onNavigate?: (nav: string) => void;
+}
+
+type PeriodKey = '1D' | '7D' | '15D' | '30D';
+
+function toMin(hhmm?: string | null): number | null {
+  if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
 }
 
 export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   locale,
   currentRole,
+  currentEmpId = '',
   employees,
+  attendanceLogs = [],
+  leaveRequests = [],
+  overtimeRecords = [],
+  adjustments = [],
+  onNavigate,
 }) => {
+  const isBn = locale === 'bn';
   const isEmployeeOnly = currentRole === 'employee';
-  const [activeTab, setActiveTab] = useState<
-    'overview' | 'attendance' | 'leave' | 'indicator' | 'performance' | 'myInsights'
-  >(isEmployeeOnly ? 'myInsights' : 'overview');
 
-  const [periodFilter, setPeriodFilter] = useState<'30D' | '90D' | '12M'>('30D');
-  const [selectedDept, setSelectedDept] = useState<string>('all');
-  const [selectedDonutSegment, setSelectedDonutSegment] = useState<number | null>(null);
-  const [reviewedAlerts, setReviewedAlerts] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState<'overview' | 'trends' | 'findings'>(
+    isEmployeeOnly ? 'trends' : 'overview'
+  );
+  const [period, setPeriod] = useState<PeriodKey>('7D');
+  const [selectedSection, setSelectedSection] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedKpiDrill, setSelectedKpiDrill] = useState<'all' | 'late' | 'absent' | 'pending'>('all');
 
-  // 12-Month attendance data for wave chart
-  const monthlyAttendanceWave = [
-    { month: 'Nov 25', rate: 91.2 },
-    { month: 'Dec 25', rate: 92.5 },
-    { month: 'Jan 26', rate: 93.8 },
-    { month: 'Feb 26', rate: 90.4 },
-    { month: 'Mar 26', rate: 94.1 },
-    { month: 'Apr 26', rate: 92.8 },
-    { month: 'May 26', rate: 95.0 },
-    { month: 'Jun 26', rate: 93.4 },
-    { month: 'Jul 26', rate: 91.8 },
-    { month: 'Aug 26', rate: 94.6 },
-    { month: 'Sep 26', rate: 95.8 },
-    { month: 'Oct 26', rate: 96.2 },
-  ];
+  const bdToday = useMemo(() => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10), []);
 
-  // Arrival histogram data
-  const arrivalHistogram = [
-    { bin: '07:30', count: 42, label: 'Early' },
-    { bin: '07:45', count: 380, label: 'On Time' },
-    { bin: '08:00', count: 620, label: 'Shift Start' },
-    { bin: '08:10', count: 140, label: 'Grace End' },
-    { bin: '08:20', count: 48, label: 'Late' },
-    { bin: '08:30+', count: 10, label: 'Severe' },
-  ];
+  const { startDate, daysList } = useMemo(() => {
+    const daysCount = period === '1D' ? 1 : period === '7D' ? 7 : period === '15D' ? 15 : 30;
+    const list: string[] = [];
+    for (let i = daysCount - 1; i >= 0; i--) {
+      const d = new Date(Date.now() + 6 * 60 * 60 * 1000 - i * 86400000).toISOString().slice(0, 10);
+      list.push(d);
+    }
+    return { startDate: list[0], daysList: list };
+  }, [period]);
 
-  // Department Attendance Progress Data
-  const deptProgress = [
-    { name: 'Casting & Moulding', rate: 96.4, headcount: 310 },
-    { name: 'Glazing & Surface Tech', rate: 95.8, headcount: 240 },
-    { name: 'Kiln & Firing', rate: 97.2, headcount: 180 },
-    { name: 'Sorting & Packing', rate: 94.1, headcount: 260 },
-    { name: 'Quality Assurance', rate: 98.0, headcount: 75 },
-    { name: 'Maintenance & Eng', rate: 95.5, headcount: 95 },
-    { name: 'HR & Administration', rate: 99.1, headcount: 35 },
-  ];
+  // 1. Scope employees by Role & Section filter
+  const scopedEmployees = useMemo(() => {
+    let base = isEmployeeOnly ? employees.filter(e => e.empId === currentEmpId) : employees;
+    if (selectedSection !== 'all') {
+      const target = selectedSection.toLowerCase();
+      base = base.filter(e => {
+        const hay = [
+          e.employment?.sectionId,
+          e.employment?.sectionName,
+          e.employment?.deptId,
+          e.employment?.deptName,
+        ]
+          .filter(Boolean)
+          .map(s => String(s).toLowerCase());
+        return hay.some(v => v === target || v.includes(target));
+      });
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      base = base.filter(e =>
+        `${e.empId} ${e.deviceCode || ''} ${e.nameEn} ${e.nameBn} ${e.employment?.designationName || ''}`
+          .toLowerCase()
+          .includes(q)
+      );
+    }
+    return base;
+  }, [employees, isEmployeeOnly, currentEmpId, selectedSection, searchQuery]);
 
-  // Leave Indicator Alerts
-  const initialAlerts = [
-    {
-      id: 'alt-1',
-      empName: 'Md. Al-Amin',
-      dept: 'Casting',
-      type: 'sickSpike',
-      severity: 'warn',
-      titleEn: 'Sick leave surge: 6 days in last 60 days',
-      titleBn: 'সিক লিভ বৃদ্ধি: গত ৬০ দিনে ৬ দিন',
-      date: '2026-10-24',
-    },
-    {
-      id: 'alt-2',
-      empName: 'Mehedi Hasan',
-      dept: 'Packing',
-      type: 'adjacentOff',
-      severity: 'info',
-      titleEn: 'Repeated leave adjacent to weekly off (Friday) 3 times',
-      titleBn: 'সাপ্তাহিক ছুটির (শুক্রবার) সাথে মিলিয়ে ৩ বার ছুটি গ্রহণ',
-      date: '2026-10-18',
-    },
-    {
-      id: 'alt-3',
-      empName: 'Rashedul Islam',
-      dept: 'Glazing',
-      type: 'lowBalance',
-      severity: 'error',
-      titleEn: 'Casual Leave balance near exhaustion (1 day remaining)',
-      titleBn: 'নৈমিত্তিক ছুটির ব্যালেন্স সমাপ্তির পথে (১ দিন অবশিষ্ট)',
-      date: '2026-10-28',
-    },
-  ];
+  const scopedEmpIds = useMemo(() => {
+    const set = new Set<string>();
+    scopedEmployees.forEach(e => {
+      set.add(e.empId);
+      if (e.deviceCode) set.add(e.deviceCode);
+    });
+    return set;
+  }, [scopedEmployees]);
+
+  // 2. Unify daily punches within timeframe
+  const unifiedPeriodLogs = useMemo(() => {
+    const grouped = new Map<string, AttendanceRecord[]>();
+    for (const log of attendanceLogs) {
+      if (!log.dateKey || log.dateKey < startDate || log.dateKey > bdToday) continue;
+      if (scopedEmployees.length > 0 && !scopedEmpIds.has(log.empId)) continue;
+      const emp = scopedEmployees.find(e => e.empId === log.empId || e.deviceCode === log.empId);
+      const resolvedId = emp?.empId || log.empId;
+      const key = `${resolvedId}__${log.dateKey}`;
+      const list = grouped.get(key) || [];
+      list.push({ ...log, empId: resolvedId });
+      grouped.set(key, list);
+    }
+
+    const out: AttendanceRecord[] = [];
+    for (const list of grouped.values()) {
+      const base = list[0];
+      const times: Array<{ str: string; min: number }> = [];
+      let maxWorked = 0;
+      let maxOt = 0;
+      let anyAdjusted = false;
+      let status = base.status;
+
+      for (const r of list) {
+        const inM = toMin(r.inAt);
+        if (r.inAt && inM !== null) times.push({ str: r.inAt, min: inM });
+        const outM = toMin(r.outAt);
+        if (r.outAt && outM !== null) times.push({ str: r.outAt, min: outM });
+        if (r.workedMinutes > maxWorked) maxWorked = r.workedMinutes;
+        if (r.otMinutes > maxOt) maxOt = r.otMinutes;
+        if (r.adjusted) anyAdjusted = true;
+        if (r.status === 'present' || r.inAt) status = 'present';
+      }
+
+      times.sort((a, b) => a.min - b.min);
+      const earliest = times[0] || null;
+      const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
+      const shiftStartM = toMin(base.shiftStart) ?? 480;
+      const shiftEndM = toMin(base.shiftEnd) ?? 1020;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 10 ? earliest.min - shiftStartM : 0;
+      const otMinutes = Math.max(maxOt, latest && latest.min > shiftEndM ? latest.min - shiftEndM : 0, 0);
+      const workedMinutes =
+        earliest && latest
+          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0), 0)
+          : maxWorked;
+
+      out.push({
+        ...base,
+        inAt: earliest ? earliest.str : base.inAt,
+        outAt: latest ? latest.str : base.outAt,
+        lateMinutes,
+        isLate: anyAdjusted ? false : lateMinutes > 0,
+        otMinutes,
+        workedMinutes,
+        status,
+        adjusted: anyAdjusted,
+      });
+    }
+    return out;
+  }, [attendanceLogs, startDate, bdToday, scopedEmployees, scopedEmpIds]);
+
+  // 3. Core Executive KPIs (100% Real)
+  const kpis = useMemo(() => {
+    const totalStaff = scopedEmployees.length;
+    const hoBankCount = scopedEmployees.filter(
+      e => e.privateInfo?.salary?.salaryType !== 'Cash' && e.privateInfo?.salary?.salaryType !== 'daily'
+    ).length;
+    const cashCount = totalStaff - hoBankCount;
+
+    const todayLogs = unifiedPeriodLogs.filter(l => l.dateKey === bdToday);
+    const todayPresent = todayLogs.filter(l => l.status === 'present' || Boolean(l.inAt)).length;
+    const todayLate = todayLogs.filter(l => l.isLate && !l.adjusted).length;
+    const todayAttendanceRate = totalStaff > 0 ? Math.round((todayPresent / totalStaff) * 1000) / 10 : 0;
+
+    const periodPresent = unifiedPeriodLogs.filter(l => l.status === 'present' || Boolean(l.inAt)).length;
+    const periodLate = unifiedPeriodLogs.filter(l => l.isLate && !l.adjusted).length;
+    const periodOtMinutes = unifiedPeriodLogs.reduce((acc, l) => acc + (l.otMinutes || 0), 0);
+    const periodOtHours = Math.round((periodOtMinutes / 60) * 10) / 10;
+
+    const pendingLeaves = leaveRequests.filter(r => r.status === 'pending' || r.status === 'processing').length;
+    const pendingAdj = adjustments.filter(a => a.status === 'pending').length;
+    const pendingOt = overtimeRecords.filter(o => o.status === 'pending').length;
+
+    return {
+      totalStaff,
+      hoBankCount,
+      cashCount,
+      todayPresent,
+      todayLate,
+      todayAbsent: Math.max(0, totalStaff - todayPresent),
+      todayAttendanceRate,
+      periodPresent,
+      periodLate,
+      periodOtHours,
+      pendingLeaves,
+      pendingAdj,
+      pendingOt,
+      totalPendingActions: pendingLeaves + pendingAdj + pendingOt,
+    };
+  }, [scopedEmployees, unifiedPeriodLogs, bdToday, leaveRequests, adjustments, overtimeRecords]);
+
+  // 4. Daily Trend Data (Real day-by-day across daysList)
+  const dailyTrend = useMemo(() => {
+    return daysList.map(dateKey => {
+      const logs = unifiedPeriodLogs.filter(l => l.dateKey === dateKey);
+      const present = logs.filter(l => l.status === 'present' || Boolean(l.inAt)).length;
+      const late = logs.filter(l => l.isLate && !l.adjusted).length;
+      const onTime = Math.max(0, present - late);
+      const rate = scopedEmployees.length > 0 ? Math.round((present / scopedEmployees.length) * 100) : 0;
+      return { dateKey, label: dateKey.slice(5), present, late, onTime, rate };
+    });
+  }, [daysList, unifiedPeriodLogs, scopedEmployees.length]);
+
+  // 5. Real Arrival Time Histogram
+  const arrivalBins = useMemo(() => {
+    const bins = [
+      { label: '< 07:45', count: 0, color: '#10B981' },
+      { label: '07:45–08:00', count: 0, color: '#22C55E' },
+      { label: '08:01–08:10', count: 0, color: '#84CC16' },
+      { label: '08:11–08:30', count: 0, color: '#F59E0B' },
+      { label: '08:30+', count: 0, color: '#EC1C24' },
+    ];
+    for (const l of unifiedPeriodLogs) {
+      const m = toMin(l.inAt);
+      if (m === null) continue;
+      if (m < 465) bins[0].count++;
+      else if (m <= 480) bins[1].count++;
+      else if (m <= 490) bins[2].count++;
+      else if (m <= 510) bins[3].count++;
+      else bins[4].count++;
+    }
+    const maxCount = Math.max(1, ...bins.map(b => b.count));
+    return bins.map(b => ({ ...b, pct: Math.round((b.count / maxCount) * 100) }));
+  }, [unifiedPeriodLogs]);
+
+  // 6. Section-Wise Workforce Health (Real sections)
+  const sectionHealth = useMemo(() => {
+    const map = new Map<string, { name: string; total: number; todayPresent: number; periodLate: number }>();
+    const todayPresentSet = new Set(
+      unifiedPeriodLogs.filter(l => l.dateKey === bdToday && (l.status === 'present' || l.inAt)).map(l => l.empId)
+    );
+    const lateCountMap = new Map<string, number>();
+    unifiedPeriodLogs
+      .filter(l => l.isLate && !l.adjusted)
+      .forEach(l => lateCountMap.set(l.empId, (lateCountMap.get(l.empId) || 0) + 1));
+
+    for (const emp of employees) {
+      const sec = emp.employment?.sectionName || emp.employment?.deptName || 'Common';
+      const cur = map.get(sec) || { name: sec, total: 0, todayPresent: 0, periodLate: 0 };
+      cur.total++;
+      if (todayPresentSet.has(emp.empId)) cur.todayPresent++;
+      cur.periodLate += lateCountMap.get(emp.empId) || 0;
+      map.set(sec, cur);
+    }
+
+    return Array.from(map.values())
+      .map(s => ({
+        ...s,
+        rate: s.total > 0 ? Math.round((s.todayPresent / s.total) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [employees, unifiedPeriodLogs, bdToday]);
+
+  // 7. Actionable HR Findings (Real Auto-Detected Latecomers & Absentees)
+  const hrFindings = useMemo(() => {
+    const lateMap = new Map<string, { emp: Employee; lateDays: number; totalLateMin: number }>();
+    const presentDaysMap = new Map<string, number>();
+
+    for (const l of unifiedPeriodLogs) {
+      if (l.status === 'present' || l.inAt) {
+        presentDaysMap.set(l.empId, (presentDaysMap.get(l.empId) || 0) + 1);
+      }
+      if (l.isLate && !l.adjusted) {
+        const emp = scopedEmployees.find(e => e.empId === l.empId);
+        if (emp) {
+          const cur = lateMap.get(emp.empId) || { emp, lateDays: 0, totalLateMin: 0 };
+          cur.lateDays++;
+          cur.totalLateMin += l.lateMinutes || 0;
+          lateMap.set(emp.empId, cur);
+        }
+      }
+    }
+
+    const frequentLate = Array.from(lateMap.values())
+      .sort((a, b) => b.lateDays - a.lateDays || b.totalLateMin - a.totalLateMin)
+      .slice(0, 15);
+
+    const todayPresentSet = new Set(
+      unifiedPeriodLogs.filter(l => l.dateKey === bdToday && (l.status === 'present' || l.inAt)).map(l => l.empId)
+    );
+    const todayAbsentSample = scopedEmployees
+      .filter(e => !todayPresentSet.has(e.empId))
+      .slice(0, 20);
+
+    return { frequentLate, todayAbsentSample };
+  }, [unifiedPeriodLogs, scopedEmployees, bdToday]);
+
+  const fmt = (n: number | string) => formatLocalizedNumber(n, locale);
 
   return (
-    <div className="bg-[#0B0B0D] text-white rounded-3xl p-6 border border-white/10 shadow-2xl space-y-6">
-      {/* Cockpit Top Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-5">
+    <div className="bg-[#0B0B0D] text-white rounded-3xl p-5 sm:p-6 border border-white/10 shadow-2xl space-y-6">
+      {/* Minimalist Executive Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#EC1C24] animate-pulse" />
-            <span className="text-xs uppercase font-bold tracking-widest text-white/50">
-              {locale === 'bn' ? 'ককপিট বিশ্লেষণ হাব' : 'NOIR COCKPIT ANALYTICS'}
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-[11px] uppercase font-bold tracking-widest text-white/50">
+              {isBn ? 'লাইভ এইচআর ইন্টেলিজেন্স' : 'LIVE HR EXECUTIVE ANALYTICS'}
             </span>
           </div>
-          <h2 className="text-2xl md:text-3xl font-black tracking-tight text-white">
-            {locale === 'bn' ? 'কার্যনির্বাহী বিশ্লেষণ ও স্বাস্থ্য' : 'Workforce Health & Intelligence'}
+          <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+            {isBn ? 'কার্যনির্বাহী বিশ্লেষণ ও কর্মী স্বাস্থ্য' : 'Workforce Health & Executive Insights'}
           </h2>
         </div>
 
-        {/* Period and Dept Filter */}
+        {/* Minimalist Filters */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex p-1 bg-white/5 border border-white/10 rounded-xl text-xs">
-            {(['30D', '90D', '12M'] as const).map(p => (
+            {(['1D', '7D', '15D', '30D'] as PeriodKey[]).map(p => (
               <button
                 key={p}
-                onClick={() => setPeriodFilter(p)}
-                className={`px-3 py-1 rounded-lg font-bold transition ${
-                  periodFilter === p
-                    ? 'bg-[#EC1C24] text-white shadow-sm'
-                    : 'text-white/60 hover:text-white'
+                type="button"
+                onClick={() => setPeriod(p)}
+                className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  period === p ? 'bg-[#EC1C24] text-white shadow-sm' : 'text-white/60 hover:text-white'
                 }`}
               >
-                {p}
+                {p === '1D' ? (isBn ? 'আজ' : 'Today') : p}
               </button>
             ))}
           </div>
 
-          <select
-            value={selectedDept}
-            onChange={e => setSelectedDept(e.target.value)}
-            className="bg-white/5 border border-white/10 text-white rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none"
-          >
-            <option value="all" className="bg-[#141417] text-white">
-              {locale === 'bn' ? 'সকল বিভাগ' : 'All Departments'}
-            </option>
-            <option value="casting" className="bg-[#141417] text-white">
-              {locale === 'bn' ? 'কাস্টিং' : 'Casting'}
-            </option>
-            <option value="glazing" className="bg-[#141417] text-white">
-              {locale === 'bn' ? 'গ্লেজিং' : 'Glazing'}
-            </option>
-            <option value="kiln" className="bg-[#141417] text-white">
-              {locale === 'bn' ? 'কিলন' : 'Kiln'}
-            </option>
-            <option value="packing" className="bg-[#141417] text-white">
-              {locale === 'bn' ? 'প্যাকিং' : 'Packing'}
-            </option>
-          </select>
+          {!isEmployeeOnly && (
+            <select
+              value={selectedSection}
+              onChange={e => setSelectedSection(e.target.value)}
+              className="bg-white/5 border border-white/10 text-white rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none"
+            >
+              <option value="all" className="bg-[#141417]">
+                {isBn ? 'সকল সেকশন' : 'All Sections'}
+              </option>
+              {CHARU_FACTORY_SECTIONS.map(sec => (
+                <option key={sec.id} value={sec.nameEn} className="bg-[#141417]">
+                  {sec.nameEn}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {selectedSection !== 'all' && (
+            <button
+              type="button"
+              onClick={() => setSelectedSection('all')}
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer"
+              title="Reset"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Tabs Navigation */}
-      <div className="flex overflow-x-auto gap-2 border-b border-white/10 pb-2 text-xs font-bold scrollbar-none">
-        {!isEmployeeOnly && (
-          <>
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'overview'
-                  ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'ওভারভিউ' : 'Overview'}</span>
-            </button>
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+        {[
+          { id: 'overview', labelBn: 'কার্যনির্বাহী সারসংক্ষেপ', labelEn: 'Executive Overview' },
+          { id: 'trends', labelBn: 'উপস্থিতি ও আগমন প্রবণতা', labelEn: 'Attendance & Arrival Trends' },
+          {
+            id: 'findings',
+            labelBn: `এইচআর ফাইন্ডিংস ও অ্যাকশন (${toBanglaDigits(kpis.totalPendingActions + hrFindings.frequentLate.length)})`,
+            labelEn: `HR Findings (${kpis.totalPendingActions + hrFindings.frequentLate.length})`,
+          },
+        ].map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id as any)}
+            className={`px-4 py-2 rounded-xl transition cursor-pointer ${
+              activeTab === t.id
+                ? 'bg-white text-[#0B0B0D] font-extrabold'
+                : 'bg-white/5 text-white/65 hover:text-white border border-white/10'
+            }`}
+          >
+            {isBn ? t.labelBn : t.labelEn}
+          </button>
+        ))}
+      </div>
 
-            <button
-              onClick={() => setActiveTab('attendance')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'attendance'
-                  ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'হাজিরা বিশ্লেষণ' : 'Attendance'}</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('leave')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'leave'
-                  ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <PieChart className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'ছুটির স্বাস্থ্য' : 'Leave Health'}</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('indicator')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'indicator'
-                  ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'লিভ ইন্ডিকেটর' : 'Leave Indicator'}</span>
-              <span className="w-2 h-2 rounded-full bg-[#EC1C24]" />
-            </button>
-
-            <button
-              onClick={() => setActiveTab('performance')}
-              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'performance'
-                  ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-                  : 'text-white/60 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              <Award className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'পারফরম্যান্স ও এডিএস' : 'Performance & ADS'}</span>
-            </button>
-          </>
-        )}
-
+      {/* Interactive KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <button
-          onClick={() => setActiveTab('myInsights')}
-          className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap ${
-            activeTab === 'myInsights'
-              ? 'bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] text-white shadow-lg shadow-[#EC1C24]/20'
-              : 'text-white/60 hover:text-white hover:bg-white/5'
+          type="button"
+          onClick={() => setSelectedKpiDrill('all')}
+          className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+            selectedKpiDrill === 'all'
+              ? 'bg-white/10 border-white/30'
+              : 'bg-white/5 border-white/10 hover:bg-white/10'
           }`}
         >
-          <Flame className="w-3.5 h-3.5" />
-          <span>{locale === 'bn' ? 'আমার ইনসাইটস' : 'My Insights'}</span>
+          <div className="flex items-center justify-between text-white/60 text-[11px] font-bold">
+            <span>{isBn ? 'মোট জনবল' : 'Total Workforce'}</span>
+            <Users className="w-4 h-4 text-white/50" />
+          </div>
+          <div className="text-2xl font-black mt-1.5">{fmt(kpis.totalStaff)}</div>
+          <div className="text-[10px] text-white/55 mt-1 flex items-center gap-2">
+            <span>HO: {fmt(kpis.hoBankCount)}</span>
+            <span>·</span>
+            <span>Cash: {fmt(kpis.cashCount)}</span>
+          </div>
+        </button>
+
+        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25">
+          <div className="flex items-center justify-between text-emerald-300 text-[11px] font-bold">
+            <span>{isBn ? 'আজকের উপস্থিতি' : 'Today Present'}</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div className="text-2xl font-black text-white mt-1.5">
+            {fmt(kpis.todayPresent)}{' '}
+            <span className="text-xs font-bold text-emerald-400">({fmt(kpis.todayAttendanceRate)}%)</span>
+          </div>
+          <div className="text-[10px] text-emerald-200/70 mt-1">
+            {isBn ? `অনুপস্থিত: ${fmt(kpis.todayAbsent)} জন` : `Absent: ${kpis.todayAbsent}`}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedKpiDrill('late');
+            setActiveTab('findings');
+          }}
+          className="text-left p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 hover:bg-amber-500/15 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-amber-300 text-[11px] font-bold">
+            <span>{isBn ? `দেরি (${period})` : `Late (${period})`}</span>
+            <Clock className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="text-2xl font-black text-white mt-1.5">{fmt(kpis.periodLate)}</div>
+          <div className="text-[10px] text-amber-200/70 mt-1 flex items-center gap-1">
+            <span>{isBn ? `আজ: ${fmt(kpis.todayLate)} জন` : `Today: ${kpis.todayLate}`}</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </div>
+        </button>
+
+        <div className="p-4 rounded-2xl bg-sky-500/10 border border-sky-500/25">
+          <div className="flex items-center justify-between text-sky-300 text-[11px] font-bold">
+            <span>{isBn ? `মোট ওভারটাইম (${period})` : `Overtime (${period})`}</span>
+            <Award className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className="text-2xl font-black text-white mt-1.5">
+            {fmt(kpis.periodOtHours)} <span className="text-xs font-bold text-sky-300">hrs</span>
+          </div>
+          <div className="text-[10px] text-sky-200/70 mt-1">
+            {isBn ? `মোট পাঞ্চ: ${fmt(kpis.periodPresent)}` : `Total punches: ${kpis.periodPresent}`}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedKpiDrill('pending');
+            setActiveTab('findings');
+          }}
+          className="text-left p-4 rounded-2xl bg-[#EC1C24]/15 border border-[#EC1C24]/35 hover:bg-[#EC1C24]/25 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-rose-300 text-[11px] font-bold">
+            <span>{isBn ? 'বকেয়া অনুমোদন' : 'Pending Approvals'}</span>
+            <AlertTriangle className="w-4 h-4 text-[#EC1C24]" />
+          </div>
+          <div className="text-2xl font-black text-white mt-1.5">{fmt(kpis.totalPendingActions)}</div>
+          <div className="text-[10px] text-rose-200/80 mt-1">
+            {isBn
+              ? `ছুটি ${fmt(kpis.pendingLeaves)} · লেট ${fmt(kpis.pendingAdj)} · OT ${fmt(kpis.pendingOt)}`
+              : `Leave ${kpis.pendingLeaves} · Adj ${kpis.pendingAdj} · OT ${kpis.pendingOt}`}
+          </div>
         </button>
       </div>
 
-      {/* TAB 1: OVERVIEW */}
+      {/* TAB 1: EXECUTIVE OVERVIEW */}
       {activeTab === 'overview' && (
-        <div className="space-y-6 animate-in fade-in">
-          {/* KPI Cards Row */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            {[
-              { label: locale === 'bn' ? 'মোট সক্রিয় কর্মী' : 'Headcount', val: '১,২৪০', delta: '+১২ জন', up: true },
-              { label: locale === 'bn' ? 'গড় উপস্থিতি হার' : 'Attendance Rate', val: '৯৬.২%', delta: '+১.৪%', up: true },
-              { label: locale === 'bn' ? 'সময়ানুবর্তিতা' : 'Punctuality', val: '৯৪.৮%', delta: '+০.৮%', up: true },
-              { label: locale === 'bn' ? 'দেরি হার' : 'Late Rate', val: '৩.৮%', delta: '-০.৯%', up: false },
-              { label: locale === 'bn' ? 'অনুপস্থিতি' : 'Absence', val: '১.২%', delta: '-০.৩%', up: false },
-              { label: locale === 'bn' ? 'ওভারটাইম ঘণ্টা' : 'OT Hours', val: '৯৮০ ঘঃ', delta: '+৪৫ ঘঃ', up: true },
-            ].map((kpi, idx) => (
-              <div
-                key={idx}
-                className="bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/10 rounded-2xl p-4 flex flex-col justify-between"
-              >
-                <div className="text-[11px] font-bold uppercase text-white/50">{kpi.label}</div>
-                <div className="text-xl md:text-2xl font-black bg-gradient-to-r from-[#FF6B57] to-[#EC1C24] bg-clip-text text-transparent my-1">
-                  {kpi.val}
-                </div>
-                <div className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                  <TrendingUp className="w-3 h-3" />
-                  <span>{kpi.delta}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* 12-Month Wave Chart (C2) & Today Status Donut (C5) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Wave Chart */}
-            <div className="lg:col-span-8 bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h3 className="text-base font-bold text-white">
-                    {locale === 'bn' ? '১২ মাসের উপস্থিতি প্রবণতা তরঙ্গ' : '12-Month Attendance Wave Curve'}
-                  </h3>
-                  <p className="text-xs text-white/50">
-                    {locale === 'bn' ? 'মাসভিত্তিক ধারাবাহিক উপস্থিতি হারের গ্রাফিক্যাল চিত্র' : 'Historical monthly compliance & punctuality curve'}
-                  </p>
-                </div>
-                <span className="text-xs font-bold text-[#EC1C24] bg-[#EC1C24]/10 px-2.5 py-1 rounded-full border border-[#EC1C24]/30">
-                  {locale === 'bn' ? 'সর্বোচ্চ: ৯৬.২%' : 'Peak: 96.2%'}
-                </span>
-              </div>
-
-              {/* Smooth Wave SVG */}
-              <div className="relative w-full h-56 pt-2">
-                <svg viewBox="0 0 600 200" className="w-full h-full overflow-visible">
-                  <defs>
-                    <linearGradient id="waveFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#EC1C24" stopOpacity="0.4" />
-                      <stop offset="100%" stopColor="#EC1C24" stopOpacity="0.0" />
-                    </linearGradient>
-                    <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#FF6B57" />
-                      <stop offset="50%" stopColor="#EC1C24" />
-                      <stop offset="100%" stopColor="#FF8A7A" />
-                    </linearGradient>
-                  </defs>
-
-                  {/* Grid Lines */}
-                  {[40, 80, 120, 160].map(y => (
-                    <line key={y} x1="0" y1={y} x2="600" y2={y} stroke="rgba(255,255,255,0.08)" strokeDasharray="4 4" />
-                  ))}
-
-                  {/* Area */}
-                  <path
-                    d="M 20,130 C 70,110 120,90 170,140 C 220,80 270,100 320,60 C 370,80 420,110 470,70 C 520,50 550,40 580,30 L 580,180 L 20,180 Z"
-                    fill="url(#waveFill)"
-                  />
-
-                  {/* Smooth Line */}
-                  <path
-                    d="M 20,130 C 70,110 120,90 170,140 C 220,80 270,100 320,60 C 370,80 420,110 470,70 C 520,50 550,40 580,30"
-                    fill="none"
-                    stroke="url(#lineGrad)"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                  />
-
-                  {/* Pulsing Dot at current peak */}
-                  <circle cx="580" cy="30" r="5" fill="#FF6B57" stroke="#FFFFFF" strokeWidth="2" />
-                  <circle cx="580" cy="30" r="10" fill="#EC1C24" opacity="0.4" className="animate-ping" />
-                </svg>
-
-                {/* X Axis Labels */}
-                <div className="flex justify-between text-[10px] text-white/40 mt-1 px-1">
-                  {monthlyAttendanceWave.map((m, idx) => (
-                    <span key={idx}>{m.month}</span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Today Status Donut (C5) */}
-            <div className="lg:col-span-4 bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg flex flex-col justify-between">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {/* Daily Attendance Bar Trend */}
+          <div className="lg:col-span-2 bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">
-                  {locale === 'bn' ? 'আজকের উপস্থিতি অনুপাত' : 'Today Status Breakdown'}
-                </h3>
-                <p className="text-xs text-white/50">
-                  {locale === 'bn' ? 'উপস্থিত, দেরি, অনুপস্থিত ও ছুটির ভাগ' : 'Real-time daily punch mix'}
+                <h4 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                  <span>{isBn ? `দৈনিক উপস্থিতির প্রবণতা (${period})` : `Daily Turnout Trend (${period})`}</span>
+                </h4>
+                <p className="text-[11px] text-white/50">
+                  {isBn ? 'রিয়েল বায়োমেট্রিক পাঞ্চ অনুযায়ী প্রতিদিন উপস্থিত ও লেট' : 'Real daily present & late counts'}
                 </p>
               </div>
+            </div>
 
-              {/* Custom SVG Donut */}
-              <div className="relative w-44 h-44 mx-auto my-3 flex items-center justify-center">
-                <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
-                  {/* Present (82%) */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#15803D"
-                    strokeWidth="14"
-                    strokeDasharray="206 251"
-                    strokeLinecap="round"
-                    className="hover:stroke-emerald-400 transition-all cursor-pointer"
-                    onClick={() => setSelectedDonutSegment(0)}
-                  />
-                  {/* Late (8%) */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#EC1C24"
-                    strokeWidth="14"
-                    strokeDasharray="20 251"
-                    strokeDashoffset="-206"
-                    strokeLinecap="round"
-                    className="hover:stroke-red-400 transition-all cursor-pointer"
-                    onClick={() => setSelectedDonutSegment(1)}
-                  />
-                  {/* Leave (6%) */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#6D28D9"
-                    strokeWidth="14"
-                    strokeDasharray="15 251"
-                    strokeDashoffset="-226"
-                    strokeLinecap="round"
-                    className="hover:stroke-purple-400 transition-all cursor-pointer"
-                    onClick={() => setSelectedDonutSegment(2)}
-                  />
-                  {/* Absent (4%) */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="transparent"
-                    stroke="#B91C1C"
-                    strokeWidth="14"
-                    strokeDasharray="10 251"
-                    strokeDashoffset="-241"
-                    strokeLinecap="round"
-                    className="hover:stroke-rose-600 transition-all cursor-pointer"
-                    onClick={() => setSelectedDonutSegment(3)}
-                  />
-                </svg>
-
-                {/* Donut Center */}
-                <div className="absolute text-center pointer-events-none">
-                  <div className="text-2xl font-black text-white">৯৬.২%</div>
-                  <div className="text-[10px] uppercase font-bold text-white/50">
-                    {locale === 'bn' ? 'কার্যক্ষম' : 'Effective'}
+            <div className="h-44 flex items-end gap-1.5 pt-4">
+              {dailyTrend.map(d => (
+                <div
+                  key={d.dateKey}
+                  className="flex-1 flex flex-col items-center gap-1 group"
+                  title={`${d.dateKey}: ${d.present} Present (${d.late} Late) — ${d.rate}%`}
+                >
+                  <span className="text-[9px] font-bold text-white/60 opacity-0 group-hover:opacity-100 transition">
+                    {d.present}
+                  </span>
+                  <div className="w-full bg-white/5 rounded-t-lg h-32 flex flex-col justify-end overflow-hidden border border-white/5">
+                    {d.late > 0 && (
+                      <div
+                        className="w-full bg-amber-400 transition-all"
+                        style={{
+                          height: `${Math.min(100, Math.round((d.late / Math.max(1, kpis.totalStaff)) * 100))}%`,
+                        }}
+                      />
+                    )}
+                    <div
+                      className="w-full bg-emerald-500 transition-all"
+                      style={{
+                        height: `${Math.min(100, Math.round((d.onTime / Math.max(1, kpis.totalStaff)) * 100))}%`,
+                      }}
+                    />
                   </div>
+                  <span className="text-[9px] text-white/50 font-mono truncate max-w-full">{d.label}</span>
                 </div>
-              </div>
-
-              {/* Donut Legend */}
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="flex items-center gap-1.5 bg-white/5 p-2 rounded-xl">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
-                  <span className="text-white/80">{locale === 'bn' ? 'উপস্থিত ৮২%' : 'Present 82%'}</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-white/5 p-2 rounded-xl">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#EC1C24]" />
-                  <span className="text-white/80">{locale === 'bn' ? 'দেরি ৮%' : 'Late 8%'}</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-white/5 p-2 rounded-xl">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#6D28D9]" />
-                  <span className="text-white/80">{locale === 'bn' ? 'ছুটি ৬%' : 'Leave 6%'}</span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-white/5 p-2 rounded-xl">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#B91C1C]" />
-                  <span className="text-white/80">{locale === 'bn' ? 'অনুপস্থিত ৪%' : 'Absent 4%'}</span>
-                </div>
-              </div>
+              ))}
             </div>
           </div>
 
-          {/* Department Ranking (C4) */}
-          <div className="bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg">
-            <h3 className="text-base font-bold text-white mb-3">
-              {locale === 'bn' ? 'বিভাগভিত্তিক উপস্থিতি রেটিং' : 'Department Attendance Leaderboard'}
-            </h3>
-            <div className="space-y-3">
-              {deptProgress.map(d => (
-                <div key={d.name} className="space-y-1">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-semibold text-white/90">{d.name}</span>
-                    <span className="font-bold text-[#EC1C24]">{d.rate}%</span>
+          {/* Section-Wise Turnout Health (Clickable) */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-[#EC1C24]" />
+                <span>{isBn ? 'সেকশনভিত্তিক উপস্থিতি' : 'Section Health'}</span>
+              </h4>
+              <span className="text-[10px] text-white/50">{isBn ? 'ক্লিক করে ফিল্টার করুন' : 'Click to filter'}</span>
+            </div>
+
+            <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+              {sectionHealth.map(sec => (
+                <button
+                  key={sec.name}
+                  type="button"
+                  onClick={() => setSelectedSection(prev => (prev === sec.name ? 'all' : sec.name))}
+                  className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                    selectedSection.toLowerCase() === sec.name.toLowerCase()
+                      ? 'bg-[#EC1C24]/20 border-[#EC1C24]'
+                      : 'bg-white/5 border-white/5 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="truncate">{sec.name}</span>
+                    <span className="text-emerald-400 font-mono">
+                      {fmt(sec.todayPresent)}/{fmt(sec.total)} ({fmt(sec.rate)}%)
+                    </span>
                   </div>
-                  <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mt-1.5">
+                    <div className="h-full bg-emerald-400 rounded-full" style={{ width: `${sec.rate}%` }} />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ATTENDANCE & ARRIVAL TRENDS */}
+      {activeTab === 'trends' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Real Arrival Time Histogram */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <div>
+              <h4 className="text-sm font-extrabold text-white">
+                {isBn ? `প্রবেশ সময়ের বিন্যাস (${period})` : `Arrival Time Distribution (${period})`}
+              </h4>
+              <p className="text-[11px] text-white/50">
+                {isBn ? 'সকাল ০৮:০০ শিফট ও ১০ মিনিট গ্রেস অনুযায়ী রিয়েল পাঞ্চ' : 'Real punch-in buckets vs 08:00 shift'}
+              </p>
+            </div>
+            <div className="space-y-3">
+              {arrivalBins.map(bin => (
+                <div key={bin.label} className="space-y-1 text-xs">
+                  <div className="flex justify-between font-bold">
+                    <span className="text-white/80 font-mono">{bin.label}</span>
+                    <span className="text-white font-mono">{fmt(bin.count)}</span>
+                  </div>
+                  <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#FF6B57] via-[#EC1C24] to-[#8E0F15] rounded-full"
-                      style={{ width: `${d.rate}%` }}
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${bin.pct}%`, backgroundColor: bin.color }}
                     />
                   </div>
                 </div>
               ))}
             </div>
           </div>
-        </div>
-      )}
 
-      {/* TAB 2: ATTENDANCE ANALYTICS */}
-      {activeTab === 'attendance' && (
-        <div className="space-y-6 animate-in fade-in">
-          {/* Arrival Time Histogram */}
-          <div className="bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  {locale === 'bn' ? 'আগমন সময় হিস্টোগ্রাম (Arrival Bell Curve)' : 'Arrival Time Distribution Histogram'}
-                </h3>
-                <p className="text-xs text-white/50">
-                  {locale === 'bn' ? '০৮:০০ শিফটের কর্মীদের আগমন সময়ের ফ্রিকোয়েন্সি' : 'Employee morning punch distribution around 08:00 AM shift'}
-                </p>
+          {/* Payroll & Roster Readiness */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <h4 className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-amber-400" />
+              <span>{isBn ? 'পে-রোল (HO Bank বনাম Cash) ও ডেটা স্ট্যাটাস' : 'Payroll & System Readiness'}</span>
+            </h4>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-white/60">HO (Bank Account)</div>
+                <div className="text-xl font-black text-amber-300 mt-1">{fmt(kpis.hoBankCount)}</div>
               </div>
-              <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/30">
-                {locale === 'bn' ? '৮৬% সময়মত পাঞ্চ' : '86% On-time'}
-              </span>
+              <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                <div className="text-white/60">Cash Salary</div>
+                <div className="text-xl font-black text-rose-300 mt-1">{fmt(kpis.cashCount)}</div>
+              </div>
             </div>
-
-            <div className="h-48 flex items-end justify-between gap-3 pt-6 px-4 border-b border-white/10">
-              {arrivalHistogram.map(b => {
-                const heightPct = Math.round((b.count / 620) * 100);
-                const isLateBin = b.bin.startsWith('08:1') || b.bin.startsWith('08:2') || b.bin.includes('+');
-                return (
-                  <div key={b.bin} className="flex-1 flex flex-col items-center gap-2 group">
-                    <span className="text-[11px] font-bold text-white/60 group-hover:text-white transition">
-                      {b.count}
-                    </span>
-                    <div className="w-full bg-white/10 rounded-t-xl overflow-hidden h-36 flex items-end">
-                      <div
-                        className={`w-full rounded-t-xl transition-all duration-500 ${
-                          isLateBin
-                            ? 'bg-gradient-to-t from-[#8E0F15] to-[#EC1C24]'
-                            : 'bg-gradient-to-t from-emerald-800 to-emerald-500'
-                        }`}
-                        style={{ height: `${heightPct}%` }}
-                      />
-                    </div>
-                    <span className="text-xs font-bold text-white">{b.bin}</span>
-                    <span className="text-[10px] text-white/40">{b.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 30-Day Heatmap Calendar (C8) */}
-          <div className="bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg">
-            <h3 className="text-base font-bold text-white mb-2">
-              {locale === 'bn' ? 'অক্টোবর ২০২৬ দৈনিক উপস্থিতি হিটম্যাপ (Heatmap)' : 'October 2026 Daily Attendance Heatmap'}
-            </h3>
-            <p className="text-xs text-white/50 mb-4">
-              {locale === 'bn' ? 'গাঢ় লাল = উচ্চ উপস্থিতি; ধূসর = সাপ্তাহিক ছুটি' : 'Darker red represents 95%+ turnout; grey represents weekly off'}
-            </p>
-
-            <div className="grid grid-cols-7 gap-2 text-center text-xs">
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-                <div key={d} className="font-bold text-white/40 py-1">
-                  {d}
-                </div>
-              ))}
-              {Array.from({ length: 31 }, (_, i) => {
-                const day = i + 1;
-                const isFriday = day % 7 === 5;
-                const attendanceShade = isFriday
-                  ? 'bg-white/10 border-white/10 text-white/40'
-                  : day % 3 === 0
-                  ? 'bg-[#8E0F15] border-[#EC1C24]/30 text-white font-bold'
-                  : 'bg-[#EC1C24] border-[#FF6B57] text-white font-black shadow-sm';
-
-                return (
-                  <div
-                    key={day}
-                    className={`h-11 rounded-xl border flex flex-col items-center justify-center cursor-pointer hover:scale-105 transition-transform ${attendanceShade}`}
-                  >
-                    <span>{formatLocalizedNumber(day, locale)}</span>
-                    <span className="text-[9px] opacity-75">
-                      {isFriday ? (locale === 'bn' ? 'ছুটি' : 'Off') : '96%'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+            {onNavigate && (
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('attendance')}
+                  className="px-3.5 py-2 rounded-xl bg-[#15803D] text-white text-xs font-bold cursor-pointer"
+                >
+                  {isBn ? 'এক্সেল হাজিরা ডেটাবেস দেখুন →' : 'Open Excel Attendance DB →'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('schedules')}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                >
+                  {isBn ? 'রোস্টার ও শিফট →' : 'Open Roster →'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* TAB 3: LEAVE HEALTH */}
-      {activeTab === 'leave' && (
-        <div className="space-y-6 animate-in fade-in">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <h4 className="text-xs font-bold uppercase text-white/50 mb-1">
-                {locale === 'bn' ? 'অনুমোদন গড় গতি' : 'Approval Turnaround'}
+      {/* TAB 3: ACTIONABLE HR FINDINGS & QUEUE */}
+      {activeTab === 'findings' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Frequent Latecomers */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-extrabold text-amber-300">
+                {isBn ? `সর্বোচ্চ দেরিতে আগমন (${period})` : `Frequent Latecomers (${period})`}
               </h4>
-              <div className="text-3xl font-black text-[#EC1C24]">৮.৫ ঘঃ</div>
-              <p className="text-xs text-white/60 mt-1">
-                {locale === 'bn' ? 'আবেদন থেকে চূড়ান্তে গড় ৮.৫ ঘণ্টা' : 'Median decision turnaround (Target <24h)'}
-              </p>
+              <span className="text-[11px] text-white/50">{fmt(hrFindings.frequentLate.length)}</span>
             </div>
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <h4 className="text-xs font-bold uppercase text-white/50 mb-1">
-                {locale === 'bn' ? 'চলতি মাসে ব্যবহৃত ছুটি' : 'Leaves Used This Month'}
-              </h4>
-              <div className="text-3xl font-black text-amber-400">৭৪ দিন</div>
-              <p className="text-xs text-white/60 mt-1">
-                {locale === 'bn' ? 'ক্যাজুয়াল ৪২, সিক ২০, আর্ন ১২' : 'CL: 42, SL: 20, EL: 12 days'}
-              </p>
-            </div>
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <h4 className="text-xs font-bold uppercase text-white/50 mb-1">
-                {locale === 'bn' ? 'ইএল লায়াবিলিটি এনক্যাশমেন্ট' : 'Earned Leave Encashment Pool'}
-              </h4>
-              <div className="text-3xl font-black text-emerald-400">৳১৪.৮ লাখ</div>
-              <p className="text-xs text-white/60 mt-1">
-                {locale === 'bn' ? 'বাৎসরিক সঞ্চিত ছুটির সম্ভাব্য নগদায়ন' : 'Estimated year-end encashment liability'}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: LEAVE INDICATOR (TRAFFIC LIGHTS & PATTERNS) */}
-      {activeTab === 'indicator' && (
-        <div className="space-y-6 animate-in fade-in">
-          {/* Summary Status Trio */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-emerald-400 uppercase">
-                  {locale === 'bn' ? 'সবুজ জোন (সুরক্ষিত)' : 'Green Zone (Safe >= 50%)'}
-                </span>
-                <div className="text-2xl font-black text-white mt-1">
-                  {formatLocalizedNumber(88, locale)}%
+            <div className="max-h-72 overflow-y-auto divide-y divide-white/10 text-xs">
+              {hrFindings.frequentLate.length === 0 ? (
+                <div className="py-6 text-center text-white/50">
+                  {isBn ? 'এই সময়ে কোনো লেট পাওয়া যায়নি' : 'No late check-ins in this period'}
                 </div>
-                <div className="text-xs text-emerald-300">১,০৯০ জন কর্মী</div>
-              </div>
-              <CheckCircle className="w-8 h-8 text-emerald-400" />
-            </div>
-
-            <div className="bg-amber-950/40 border border-amber-500/30 rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-amber-400 uppercase">
-                  {locale === 'bn' ? 'হলুদ জোন (সতর্কতা ২০-৫০%)' : 'Amber Zone (Notice 20-50%)'}
-                </span>
-                <div className="text-2xl font-black text-white mt-1">
-                  {formatLocalizedNumber(9, locale)}%
-                </div>
-                <div className="text-xs text-amber-300">১১২ জন কর্মী</div>
-              </div>
-              <AlertTriangle className="w-8 h-8 text-amber-400" />
-            </div>
-
-            <div className="bg-red-950/40 border border-red-500/30 rounded-2xl p-4 flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-[#FF6B57] uppercase">
-                  {locale === 'bn' ? 'লাল জোন (ঝুঁকি < ২০%)' : 'Red Zone (Critical < 20%)'}
-                </span>
-                <div className="text-2xl font-black text-white mt-1">
-                  {formatLocalizedNumber(3, locale)}%
-                </div>
-                <div className="text-xs text-red-300">৩৮ জন কর্মী</div>
-              </div>
-              <ShieldAlert className="w-8 h-8 text-[#EC1C24]" />
-            </div>
-          </div>
-
-          {/* Pattern Alerts List */}
-          <div className="bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  {locale === 'bn' ? 'লিভ ইন্ডিকেটর ও প্যাটার্ন অ্যালার্ট' : 'Leave Indicator & Risk Flags'}
-                </h3>
-                <p className="text-xs text-white/50">
-                  {locale === 'bn'
-                    ? 'এইচআর পর্যালোচনার জন্য চিহ্নিত প্যাটার্ন (কোনো শাস্তিমূলক ব্যবস্থা নয়)'
-                    : 'System prompts for HR advisory review (neutral, non-punitive)'}
-                </p>
-              </div>
-              <span className="text-xs text-white/50 font-semibold">
-                {locale === 'bn' ? 'এইচআর রিভিউর জন্য' : 'HR Review Only'}
-              </span>
-            </div>
-
-            <div className="space-y-3">
-              {initialAlerts.map(alt => {
-                const isReviewed = reviewedAlerts.includes(alt.id);
-                return (
-                  <div
-                    key={alt.id}
-                    className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 transition ${
-                      isReviewed
-                        ? 'bg-white/5 border-white/5 opacity-50'
-                        : 'bg-white/[0.03] border-white/10 hover:border-white/20'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div
-                        className={`w-3 h-3 rounded-full mt-1 ${
-                          alt.severity === 'error'
-                            ? 'bg-[#EC1C24]'
-                            : alt.severity === 'warn'
-                            ? 'bg-amber-400'
-                            : 'bg-blue-400'
-                        }`}
-                      />
-                      <div>
-                        <div className="text-sm font-bold text-white">
-                          {locale === 'bn' ? alt.titleBn : alt.titleEn}
-                        </div>
-                        <div className="text-xs text-white/50 mt-0.5">
-                          {alt.empName} · {alt.dept} · {alt.date}
-                        </div>
+              ) : (
+                hrFindings.frequentLate.map(item => (
+                  <div key={item.emp.empId} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-white">
+                        #{item.emp.empId} — {isBn ? item.emp.nameBn || item.emp.nameEn : item.emp.nameEn}
+                      </div>
+                      <div className="text-[10px] text-white/50">
+                        {item.emp.employment?.sectionName || item.emp.employment?.deptName}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      {isReviewed ? (
-                        <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          {locale === 'bn' ? 'পর্যালোচিত' : 'Reviewed'}
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => setReviewedAlerts(prev => [...prev, alt.id])}
-                          className="px-3 py-1.5 bg-[#EC1C24] hover:bg-[#C4141B] text-white rounded-lg text-xs font-bold transition"
-                        >
-                          {locale === 'bn' ? 'পর্যালোচনা সম্পন্ন' : 'Mark Reviewed'}
-                        </button>
-                      )}
+                    <div className="text-right">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-extrabold">
+                        {fmt(item.lateDays)} {isBn ? 'দিন' : 'days'} ({fmt(item.totalLateMin)}m)
+                      </span>
                     </div>
                   </div>
-                );
-              })}
+                ))
+              )}
             </div>
           </div>
-        </div>
-      )}
 
-      {/* TAB 5: PERFORMANCE & ADS */}
-      {activeTab === 'performance' && (
-        <div className="space-y-6 animate-in fade-in">
-          {/* ADS Explained Card */}
-          <div className="bg-[#141417] border border-white/10 rounded-2xl p-5 shadow-lg">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <span className="text-xs uppercase font-bold text-white/50">
-                  {locale === 'bn' ? 'এটেন্ডেন্স ডিসিপ্লিন স্কোর' : 'ATTENDANCE DISCIPLINE SCORE (ADS)'}
-                </span>
-                <h3 className="text-2xl font-black text-white mt-0.5">
-                  {locale === 'bn' ? 'গড় স্কোর: ৯৪.২ / ১০০' : 'Company Avg: 94.2 / 100'}
-                </h3>
-                <p className="text-xs text-white/60 mt-1 max-w-xl">
-                  {locale === 'bn'
-                    ? '৭০% উপস্থিতি হার + ৩০% সময়ানুবর্তিতা হারের ভিত্তিতে স্বয়ংক্রিয়ভাবে গণনা করা কার্যক্ষমতা স্কোর।'
-                    : 'Weighted compliance composite: 70% attendance rate + 30% punctuality rate.'}
-                </p>
-              </div>
+          {/* Pending Approvals & Absent Snapshot */}
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <h4 className="text-sm font-extrabold text-rose-300">
+              {isBn ? 'দ্রুত এইচআর অ্যাকশন ও আজকের অনুপস্থিতি' : 'HR Pending Actions & Today Absences'}
+            </h4>
 
-              {/* 4-Component Appraisal Weights Pill */}
-              <div className="bg-white/5 border border-white/10 p-3 rounded-xl text-xs space-y-1">
-                <div className="font-bold text-[#FF6B57]">PMS Appraisal Matrix:</div>
-                <div className="text-white/70">
-                  • Component 1 (Target): <strong>60%</strong>
-                </div>
-                <div className="text-white/70">
-                  • Component 2 (Quality): <strong>15%</strong>
-                </div>
-                <div className="text-white/70">
-                  • Component 3 (Discipline): <strong>15%</strong>
-                </div>
-                <div className="text-white/70">
-                  • Component 4 (Safety): <strong>10%</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: MY INSIGHTS (FOR EMPLOYEES) */}
-      {activeTab === 'myInsights' && (
-        <div className="space-y-6 animate-in fade-in">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <span className="text-xs font-bold text-white/50 uppercase">
-                {locale === 'bn' ? 'আমার উপস্থিতি স্কোর' : 'My Punctuality Rate'}
-              </span>
-              <div className="text-3xl font-black text-emerald-400 mt-1">৯৮.৫%</div>
-              <p className="text-xs text-white/60 mt-1">
-                {locale === 'bn' ? 'গত ৩০ দিনে ২৯ দিন অন-টাইম' : '29 days on-time out of 30'}
-              </p>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => onNavigate?.('leaves')}
+                className="p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left cursor-pointer"
+              >
+                <div className="text-white/60 text-[10px]">{isBn ? 'বকেয়া ছুটি' : 'Leaves'}</div>
+                <div className="text-lg font-black text-white mt-0.5">{fmt(kpis.pendingLeaves)}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('attendance')}
+                className="p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left cursor-pointer"
+              >
+                <div className="text-white/60 text-[10px]">{isBn ? 'লেট সংশোধন' : 'Adjustments'}</div>
+                <div className="text-lg font-black text-white mt-0.5">{fmt(kpis.pendingAdj)}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('overtime')}
+                className="p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left cursor-pointer"
+              >
+                <div className="text-white/60 text-[10px]">{isBn ? 'ওভারটাইম' : 'OT'}</div>
+                <div className="text-lg font-black text-white mt-0.5">{fmt(kpis.pendingOt)}</div>
+              </button>
             </div>
 
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <span className="text-xs font-bold text-white/50 uppercase">
-                {locale === 'bn' ? 'ছুটি অবশিষ্ট' : 'Available Leaves'}
-              </span>
-              <div className="text-3xl font-black text-[#EC1C24] mt-1">২১ দিন</div>
-              <p className="text-xs text-white/60 mt-1">CL: 7, SL: 12, EL: 2 days</p>
-            </div>
-
-            <div className="bg-[#141417] border border-white/10 rounded-2xl p-5">
-              <span className="text-xs font-bold text-white/50 uppercase">
-                {locale === 'bn' ? 'ধারাবাহিকতার ধারা' : 'Active Streak'}
-              </span>
-              <div className="text-3xl font-black text-amber-400 mt-1">১৮ দিন 🔥</div>
-              <p className="text-xs text-white/60 mt-1">
-                {locale === 'bn' ? '১৮ দিন একটানা উপস্থিতি' : '18 consecutive present days'}
-              </p>
+            <div className="max-h-44 overflow-y-auto divide-y divide-white/10 text-xs">
+              {hrFindings.todayAbsentSample.map(emp => (
+                <div key={emp.empId} className="py-2 flex items-center justify-between">
+                  <span className="font-semibold text-white/90">
+                    #{emp.empId} — {isBn ? emp.nameBn || emp.nameEn : emp.nameEn}
+                  </span>
+                  <span className="text-[10px] text-white/50">
+                    {emp.employment?.sectionName || emp.employment?.deptName}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
