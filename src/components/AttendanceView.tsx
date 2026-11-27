@@ -83,6 +83,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [myToDate, setMyToDate] = useState<string>(bdToday);
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [gridMetricFilter, setGridMetricFilter] = useState<'all' | 'present' | 'late' | 'absent' | 'leaveOff'>('all');
   const [selectedDayDetail, setSelectedDayDetail] = useState<AttendanceRecord | null>(null);
 
   // Date Range state for Team Summary Grid (from date - to date)
@@ -110,6 +111,107 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return locale === 'bn' ? `${bnMonths[idx]} ${toBanglaDigits(y)}` : `${enMonths[idx]} ${y}`;
   };
 
+  const toMin = (hhmm?: string | null): number | null => {
+    if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+    const [h, m] = hhmm.split(':').map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+
+  // Aggregate multiple biometric punches per (empId, dateKey) into one unified daily record
+  const unifiedLogs = useMemo(() => {
+    const grouped = new Map<string, AttendanceRecord[]>();
+    for (const log of attendanceLogs) {
+      const key = `${log.empId}__${log.dateKey}`;
+      const list = grouped.get(key) || [];
+      list.push(log);
+      grouped.set(key, list);
+    }
+
+    const result: AttendanceRecord[] = [];
+    for (const list of grouped.values()) {
+      const base = list[0];
+      if (list.length === 1) {
+        const inM = toMin(base.inAt);
+        const outM = toMin(base.outAt);
+        const shiftStartM = toMin(base.shiftStart) ?? 480;
+        const shiftEndM = toMin(base.shiftEnd) ?? 1020;
+        const lateMin =
+          base.lateMinutes > 0
+            ? base.lateMinutes
+            : !base.adjusted && inM !== null && inM > shiftStartM + 10
+            ? inM - shiftStartM
+            : 0;
+        const rawWorked =
+          base.workedMinutes > 0
+            ? base.workedMinutes
+            : inM !== null && outM !== null && outM > inM
+            ? outM - inM - (outM - inM > 300 ? 60 : 0)
+            : 0;
+        const otMin =
+          base.otMinutes > 0
+            ? base.otMinutes
+            : outM !== null && outM > shiftEndM
+            ? outM - shiftEndM
+            : 0;
+        result.push({
+          ...base,
+          lateMinutes: lateMin,
+          isLate: base.adjusted ? false : lateMin > 0 || base.isLate,
+          workedMinutes: Math.max(0, rawWorked),
+          otMinutes: Math.max(0, otMin),
+        });
+        continue;
+      }
+
+      // Merge all punches on the same date
+      const times: Array<{ str: string; min: number }> = [];
+      let maxWorked = 0;
+      let maxOt = 0;
+      let anyAdjusted = false;
+      let leaveTypeId: string | null | undefined = base.leaveTypeId;
+      let status = base.status;
+
+      for (const r of list) {
+        const inM = toMin(r.inAt);
+        if (r.inAt && inM !== null) times.push({ str: r.inAt, min: inM });
+        const outM = toMin(r.outAt);
+        if (r.outAt && outM !== null) times.push({ str: r.outAt, min: outM });
+        if (r.workedMinutes > maxWorked) maxWorked = r.workedMinutes;
+        if (r.otMinutes > maxOt) maxOt = r.otMinutes;
+        if (r.adjusted) anyAdjusted = true;
+        if (r.leaveTypeId) leaveTypeId = r.leaveTypeId;
+        if (r.status === 'present' || r.inAt) status = 'present';
+      }
+
+      times.sort((a, b) => a.min - b.min);
+      const earliest = times[0] || null;
+      const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
+      const shiftStartM = toMin(base.shiftStart) ?? 480;
+      const shiftEndM = toMin(base.shiftEnd) ?? 1020;
+
+      const lateMin = !anyAdjusted && earliest && earliest.min > shiftStartM + 10 ? earliest.min - shiftStartM : 0;
+      const computedWorked =
+        earliest && latest ? latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0) : 0;
+      const workedMinutes = Math.max(maxWorked, computedWorked, 0);
+      const otMinutes = Math.max(maxOt, latest && latest.min > shiftEndM ? latest.min - shiftEndM : 0, 0);
+
+      result.push({
+        ...base,
+        inAt: earliest ? earliest.str : base.inAt,
+        outAt: latest ? latest.str : base.outAt,
+        punchCount: Math.max(base.punchCount || 0, times.length),
+        workedMinutes,
+        lateMinutes: lateMin,
+        isLate: anyAdjusted ? false : lateMin > 0,
+        otMinutes,
+        status,
+        leaveTypeId,
+        adjusted: anyAdjusted,
+      });
+    }
+    return result;
+  }, [attendanceLogs]);
+
   // Strictly filter logs for ONLY the logged-in user (currentEmpId / their deviceCode)
   const currentEmpProfile = useMemo(
     () => employees.find(e => e.empId === currentEmpId),
@@ -117,14 +219,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   );
 
   const myAllLogs = useMemo(() => {
-    return attendanceLogs
+    return unifiedLogs
       .filter(
         l =>
           l.empId === currentEmpId ||
           (currentEmpProfile?.deviceCode && l.empId === currentEmpProfile.deviceCode)
       )
       .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  }, [attendanceLogs, currentEmpId, currentEmpProfile]);
+  }, [unifiedLogs, currentEmpId, currentEmpProfile]);
 
   const myLogs = useMemo(() => {
     return myAllLogs.filter(l => {
@@ -251,41 +353,71 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return list;
   }, [fromDate, toDate, locale, bdToday]);
 
-  // Real Attendance Metrics calculated across filtered employees & selected date range
-  const gridMetrics = useMemo(() => {
+  // Real Attendance Metrics & Interactive Drilldown calculated across filtered employees & selected date range
+  const { gridMetrics, drilldownRows, matchingEmpIdsForMetric } = useMemo(() => {
     let presentCount = 0;
     let lateCount = 0;
     let absentCount = 0;
     let leaveAndOffCount = 0;
+    const rows: Array<{
+      emp: Employee;
+      dateKey: string;
+      category: 'present' | 'late' | 'absent' | 'leaveOff';
+      record?: AttendanceRecord;
+      isFriday: boolean;
+    }> = [];
+    const empIdSet = new Set<string>();
 
     for (const emp of filteredEmployees) {
       for (const d of gridDates) {
-        const record = attendanceLogs.find(
+        const record = unifiedLogs.find(
           l => (l.empId === emp.empId || (emp.deviceCode && l.empId === emp.deviceCode)) && l.dateKey === d.date
         );
+        let category: 'present' | 'late' | 'absent' | 'leaveOff' | null = null;
+
         if (record) {
           if (record.status === 'present' || record.inAt) {
             if (record.isLate && !record.adjusted) {
               lateCount++;
+              category = 'late';
             } else {
               presentCount++;
+              category = 'present';
             }
           } else if (record.status === 'leave' || record.status === 'weeklyOff') {
             leaveAndOffCount++;
+            category = 'leaveOff';
           } else if (record.status === 'absent') {
             absentCount++;
+            category = 'absent';
           }
         } else {
           if (d.isFriday) {
             leaveAndOffCount++;
+            category = 'leaveOff';
           } else if (d.date < bdToday) {
             absentCount++;
+            category = 'absent';
           }
+        }
+
+        if (category && gridMetricFilter !== 'all' && category === gridMetricFilter) {
+          empIdSet.add(emp.empId);
+          rows.push({ emp, dateKey: d.date, category, record, isFriday: d.isFriday });
         }
       }
     }
-    return { presentCount, lateCount, absentCount, leaveAndOffCount };
-  }, [filteredEmployees, gridDates, attendanceLogs, bdToday]);
+    return {
+      gridMetrics: { presentCount, lateCount, absentCount, leaveAndOffCount },
+      drilldownRows: rows,
+      matchingEmpIdsForMetric: empIdSet,
+    };
+  }, [filteredEmployees, gridDates, unifiedLogs, bdToday, gridMetricFilter]);
+
+  const gridDisplayEmployees = useMemo(() => {
+    if (gridMetricFilter === 'all') return filteredEmployees;
+    return filteredEmployees.filter(e => matchingEmpIdsForMetric.has(e.empId));
+  }, [filteredEmployees, gridMetricFilter, matchingEmpIdsForMetric]);
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -879,29 +1011,193 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </div>
           </div>
 
-          {/* Quick Metrics Bar for Selected Date Range */}
+          {/* Interactive Quick Metrics Bar for Selected Date Range */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
-            <div className="bg-[#FAF6F2] p-2.5 rounded-xl border border-[#EDE4DC] flex items-center justify-between">
-              <span className="text-[#8C7B7C] font-semibold">{locale === 'bn' ? 'মোট কর্মী' : 'Filtered Staff'}:</span>
-              <span className="font-extrabold text-[#2A1A1B] text-sm">{formatLocalizedNumber(filteredEmployees.length, locale)}</span>
-            </div>
-            <div className="bg-[#E7F6EC]/60 p-2.5 rounded-xl border border-[#15803D]/20 flex items-center justify-between">
-              <span className="text-[#15803D] font-semibold">{locale === 'bn' ? 'বায়োমেট্রিক উপস্থিতি' : 'Present Punches'}:</span>
-              <span className="font-extrabold text-[#15803D] text-sm">{formatLocalizedNumber(gridMetrics.presentCount, locale)}</span>
-            </div>
-            <div className="bg-[#FDE8E9]/60 p-2.5 rounded-xl border border-[#EC1C24]/20 flex items-center justify-between">
-              <span className="text-[#EC1C24] font-semibold">{locale === 'bn' ? 'দেরি আগমন' : 'Late Check-ins'}:</span>
-              <span className="font-extrabold text-[#EC1C24] text-sm">{formatLocalizedNumber(gridMetrics.lateCount, locale)}</span>
-            </div>
-            <div className="bg-[#FEF2F2] p-2.5 rounded-xl border border-red-200 flex items-center justify-between">
-              <span className="text-red-700 font-semibold">{locale === 'bn' ? 'অনুপস্থিত' : 'Absences'}:</span>
-              <span className="font-extrabold text-red-700 text-sm">{formatLocalizedNumber(gridMetrics.absentCount, locale)}</span>
-            </div>
-            <div className="bg-[#F5F3FF] p-2.5 rounded-xl border border-purple-200 flex items-center justify-between">
-              <span className="text-purple-700 font-semibold">{locale === 'bn' ? 'ছুটি / অফ-ডে' : 'Leave / Off'}:</span>
-              <span className="font-extrabold text-purple-700 text-sm">{formatLocalizedNumber(gridMetrics.leaveAndOffCount, locale)}</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setGridMetricFilter('all')}
+              className={`p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                gridMetricFilter === 'all'
+                  ? 'bg-[#2A1A1B] text-white border-[#2A1A1B] shadow-sm'
+                  : 'bg-[#FAF6F2] text-[#8C7B7C] border-[#EDE4DC] hover:bg-[#F2ECE6]'
+              }`}
+            >
+              <span className="font-semibold">{locale === 'bn' ? 'মোট কর্মী' : 'Filtered Staff'}:</span>
+              <span className="font-extrabold text-sm">{formatLocalizedNumber(filteredEmployees.length, locale)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridMetricFilter(prev => (prev === 'present' ? 'all' : 'present'))}
+              className={`p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                gridMetricFilter === 'present'
+                  ? 'bg-[#15803D] text-white border-[#15803D] shadow-sm ring-2 ring-[#15803D]/30'
+                  : 'bg-[#E7F6EC]/60 text-[#15803D] border-[#15803D]/20 hover:bg-[#E7F6EC]'
+              }`}
+            >
+              <span className="font-semibold">{locale === 'bn' ? 'বায়োমেট্রিক উপস্থিতি' : 'Present Punches'}:</span>
+              <span className="font-extrabold text-sm">{formatLocalizedNumber(gridMetrics.presentCount, locale)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridMetricFilter(prev => (prev === 'late' ? 'all' : 'late'))}
+              className={`p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                gridMetricFilter === 'late'
+                  ? 'bg-[#EC1C24] text-white border-[#EC1C24] shadow-sm ring-2 ring-[#EC1C24]/30'
+                  : 'bg-[#FDE8E9]/60 text-[#EC1C24] border-[#EC1C24]/20 hover:bg-[#FDE8E9]'
+              }`}
+            >
+              <span className="font-semibold">{locale === 'bn' ? 'দেরি আগমন' : 'Late Check-ins'}:</span>
+              <span className="font-extrabold text-sm">{formatLocalizedNumber(gridMetrics.lateCount, locale)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridMetricFilter(prev => (prev === 'absent' ? 'all' : 'absent'))}
+              className={`p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                gridMetricFilter === 'absent'
+                  ? 'bg-red-700 text-white border-red-700 shadow-sm ring-2 ring-red-400'
+                  : 'bg-[#FEF2F2] text-red-700 border-red-200 hover:bg-red-100'
+              }`}
+            >
+              <span className="font-semibold">{locale === 'bn' ? 'অনুপস্থিত' : 'Absences'}:</span>
+              <span className="font-extrabold text-sm">{formatLocalizedNumber(gridMetrics.absentCount, locale)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridMetricFilter(prev => (prev === 'leaveOff' ? 'all' : 'leaveOff'))}
+              className={`p-2.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
+                gridMetricFilter === 'leaveOff'
+                  ? 'bg-purple-700 text-white border-purple-700 shadow-sm ring-2 ring-purple-400'
+                  : 'bg-[#F5F3FF] text-purple-700 border-purple-200 hover:bg-purple-100'
+              }`}
+            >
+              <span className="font-semibold">{locale === 'bn' ? 'ছুটি / অফ-ডে' : 'Leave / Off'}:</span>
+              <span className="font-extrabold text-sm">{formatLocalizedNumber(gridMetrics.leaveAndOffCount, locale)}</span>
+            </button>
           </div>
+
+          {/* Interactive Drilldown Table (Same IN / OUT / Late Table Format as My Attendance Log) */}
+          {gridMetricFilter !== 'all' && (
+            <div className="bg-[#FAF6F2] rounded-2xl border border-[#EDE4DC] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#EDE4DC] flex items-center justify-between bg-white">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold text-[#2A1A1B]">
+                    {gridMetricFilter === 'late'
+                      ? locale === 'bn'
+                        ? `দেরিতে আগমন তালিকা (${toBanglaDigits(drilldownRows.length)} জন)`
+                        : `Late Check-ins (${drilldownRows.length})`
+                      : gridMetricFilter === 'present'
+                      ? locale === 'bn'
+                        ? `উপস্থিত কর্মীর তালিকা (${toBanglaDigits(drilldownRows.length)})`
+                        : `Present Records (${drilldownRows.length})`
+                      : gridMetricFilter === 'absent'
+                      ? locale === 'bn'
+                        ? `অনুপস্থিত কর্মীর তালিকা (${toBanglaDigits(drilldownRows.length)})`
+                        : `Absent Records (${drilldownRows.length})`
+                      : locale === 'bn'
+                      ? `ছুটি / ডে-অফ তালিকা (${toBanglaDigits(drilldownRows.length)})`
+                      : `Leave / Day Off (${drilldownRows.length})`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGridMetricFilter('all')}
+                  className="px-2.5 py-1 rounded-lg bg-[#F2ECE6] hover:bg-[#EDE4DC] text-[#2A1A1B] text-[11px] font-bold cursor-pointer"
+                >
+                  {locale === 'bn' ? '✕ ফিল্টার সরান' : '✕ Clear Filter'}
+                </button>
+              </div>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC] sticky top-0">
+                    <tr>
+                      <th className="p-3">{locale === 'bn' ? 'কর্মী' : 'Employee'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'বিভাগ / সেকশন' : 'Section'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'তারিখ' : 'Date'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'ইন পাঞ্চ' : 'IN Punch'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'আউট পাঞ্চ' : 'OUT Punch'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'দেরি' : 'Late'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'ওভারটাইম' : 'OT'}</th>
+                      <th className="p-3">{locale === 'bn' ? 'স্ট্যাটাস' : 'Status'}</th>
+                      <th className="p-3 text-right">{locale === 'bn' ? 'পদক্ষেপ' : 'Action'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDE4DC]">
+                    {drilldownRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="p-6 text-center text-[#8C7B7C]">
+                          {locale === 'bn' ? 'কোনো রেকর্ড পাওয়া যায়নি' : 'No matching records'}
+                        </td>
+                      </tr>
+                    ) : (
+                      drilldownRows.map((item, idx) => (
+                        <tr key={`${item.emp.empId}-${item.dateKey}-${idx}`} className="hover:bg-[#FBF6F2]/60">
+                          <td className="p-3 font-bold text-[#2A1A1B]">
+                            #{item.emp.empId} — {locale === 'bn' ? (item.emp.nameBn || item.emp.nameEn) : item.emp.nameEn}
+                          </td>
+                          <td className="p-3 text-[#78686A]">
+                            {item.emp.employment?.sectionName || item.emp.employment?.deptName || '-'}
+                          </td>
+                          <td className="p-3 font-semibold text-[#2A1A1B]">
+                            {formatLocalizedDate(item.dateKey, locale)}
+                          </td>
+                          <td className="p-3 font-mono font-bold text-[#15803D]">{item.record?.inAt || '-'}</td>
+                          <td className="p-3 font-mono font-bold text-[#2A1A1B]">{item.record?.outAt || '-'}</td>
+                          <td className="p-3">
+                            {item.record?.isLate && !item.record?.adjusted ? (
+                              <span className="text-[#EC1C24] font-bold">
+                                {toBanglaDigits(item.record.lateMinutes)} {locale === 'bn' ? 'মি.' : 'm'}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">0</span>
+                            )}
+                          </td>
+                          <td className="p-3 font-bold text-[#EC1C24]">
+                            {item.record && item.record.otMinutes > 0 ? `${item.record.otMinutes}m` : '-'}
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                item.category === 'present'
+                                  ? 'bg-[#E7F6EC] text-[#15803D]'
+                                  : item.category === 'late'
+                                  ? 'bg-[#FDE8E9] text-[#EC1C24]'
+                                  : item.category === 'absent'
+                                  ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                  : 'bg-[#EDE9FE] text-[#6D28D9]'
+                              }`}
+                            >
+                              {item.category === 'present'
+                                ? locale === 'bn' ? 'উপস্থিত' : 'Present'
+                                : item.category === 'late'
+                                ? locale === 'bn' ? 'দেরি' : 'Late'
+                                : item.category === 'absent'
+                                ? locale === 'bn' ? 'অনুপস্থিত' : 'Absent'
+                                : item.isFriday
+                                ? locale === 'bn' ? 'সাপ্তাহিক ছুটি' : 'Weekly Off'
+                                : locale === 'bn' ? 'ছুটি' : 'Leave'}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right">
+                            {item.record ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDayDetail(item.record!)}
+                                className="text-xs font-bold text-[#EC1C24] hover:underline cursor-pointer"
+                              >
+                                {locale === 'bn' ? 'বিস্তারিত' : 'Detail'}
+                              </button>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Frozen Column Table */}
           <div className="overflow-x-auto border border-[#EDE4DC] rounded-xl">
@@ -931,7 +1227,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDE4DC]">
-                {filteredEmployees.length === 0 ? (
+                {gridDisplayEmployees.length === 0 ? (
                   <tr>
                     <td colSpan={gridDates.length + 1} className="p-8 text-center text-xs text-[#8C7B7C]">
                       {locale === 'bn'
@@ -940,7 +1236,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredEmployees.map(emp => (
+                  gridDisplayEmployees.map(emp => (
                     <tr key={emp.empId} className="hover:bg-[#FBF6F2]/50 transition-colors">
                       {/* Frozen Employee info */}
                       <td className="p-3 sticky left-0 bg-white z-10 border-r border-[#EDE4DC] font-semibold">
@@ -961,9 +1257,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                         </div>
                       </td>
 
-                      {/* Date Cells - REAL BIOMETRIC DATA */}
+                      {/* Date Cells - REAL BIOMETRIC DATA (UNIFIED IN / OUT / LATE TABLE) */}
                       {gridDates.map(d => {
-                        const record = attendanceLogs.find(
+                        const record = unifiedLogs.find(
                           l =>
                             (l.empId === emp.empId || (emp.deviceCode && l.empId === emp.deviceCode)) &&
                             l.dateKey === d.date
@@ -989,35 +1285,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                             {record ? (
                               record.status === 'present' || record.inAt ? (
                                 record.isLate && !record.adjusted ? (
-                                  <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold p-1.5 rounded-lg border border-[#EC1C24]/30 shadow-2xs space-y-0.5 text-left">
-                                    <div className="font-mono text-[10px] flex justify-between gap-1">
-                                      <span className="text-[#8C7B7C]">IN:</span>
-                                      <span>{record.inAt || '--:--'}</span>
+                                  <div className="bg-[#FDE8E9] text-[#EC1C24] font-bold rounded-lg border border-[#EC1C24]/30 overflow-hidden text-[10px]">
+                                    <div className="grid grid-cols-3 border-b border-[#EC1C24]/20 bg-white/60 text-[8.5px] font-extrabold text-[#8C7B7C] text-center">
+                                      <span className="py-0.5 border-r border-[#EC1C24]/15">IN</span>
+                                      <span className="py-0.5 border-r border-[#EC1C24]/15">OUT</span>
+                                      <span className="py-0.5 text-[#EC1C24]">LATE</span>
                                     </div>
-                                    <div className="font-mono text-[10px] flex justify-between gap-1">
-                                      <span className="text-[#8C7B7C]">OUT:</span>
-                                      <span>{record.outAt || '--:--'}</span>
-                                    </div>
-                                    <div className="text-[9px] flex items-center justify-center gap-1 font-extrabold text-[#EC1C24] bg-white/70 rounded px-1 py-0.5">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[#EC1C24]" />
-                                      {locale === 'bn'
-                                        ? `লেট: ${toBanglaDigits(record.lateMinutes || 0)} মি.`
-                                        : `Late: ${record.lateMinutes}m`}
+                                    <div className="grid grid-cols-3 font-mono text-center py-1">
+                                      <span className="border-r border-[#EC1C24]/15">{record.inAt || '-'}</span>
+                                      <span className="border-r border-[#EC1C24]/15">{record.outAt || '-'}</span>
+                                      <span className="font-extrabold">{record.lateMinutes}m</span>
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="bg-[#E7F6EC] text-[#15803D] font-semibold p-1.5 rounded-lg border border-[#15803D]/20 shadow-2xs space-y-0.5 text-left">
-                                    <div className="font-mono text-[10px] font-bold flex justify-between gap-1">
-                                      <span className="text-[#15803D]/70">IN:</span>
-                                      <span>{record.inAt || '--:--'}</span>
+                                  <div className="bg-[#E7F6EC] text-[#15803D] font-semibold rounded-lg border border-[#15803D]/25 overflow-hidden text-[10px]">
+                                    <div className="grid grid-cols-3 border-b border-[#15803D]/15 bg-white/60 text-[8.5px] font-extrabold text-[#15803D]/70 text-center">
+                                      <span className="py-0.5 border-r border-[#15803D]/15">IN</span>
+                                      <span className="py-0.5 border-r border-[#15803D]/15">OUT</span>
+                                      <span className="py-0.5">LATE</span>
                                     </div>
-                                    <div className="font-mono text-[10px] font-bold flex justify-between gap-1">
-                                      <span className="text-[#15803D]/70">OUT:</span>
-                                      <span>{record.outAt || '--:--'}</span>
-                                    </div>
-                                    <div className="text-[9px] flex items-center justify-center gap-1 text-[#15803D] bg-white/70 rounded px-1 py-0.5 font-bold">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-[#15803D]" />
-                                      {locale === 'bn' ? 'লেট: ০ মি.' : 'Late: 0m'}
+                                    <div className="grid grid-cols-3 font-mono font-bold text-center py-1">
+                                      <span className="border-r border-[#15803D]/15">{record.inAt || '-'}</span>
+                                      <span className="border-r border-[#15803D]/15">{record.outAt || '-'}</span>
+                                      <span>0m</span>
                                     </div>
                                   </div>
                                 )
