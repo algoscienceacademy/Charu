@@ -62,10 +62,10 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
 
     setIsSubmitting(true);
     onSubmitRequest({
-      empId: targetRecord?.empId || '20045',
-      empName: targetRecord?.empName || 'Md. Rahim Uddin',
-      deptId: targetRecord?.deptId || 'casting',
-      dateKey: targetRecord?.dateKey || '2026-10-30',
+      empId: targetRecord?.empId || '',
+      empName: targetRecord?.empName || 'Employee',
+      deptId: targetRecord?.deptId || 'general',
+      dateKey: targetRecord?.dateKey || new Date().toISOString().slice(0, 10),
       type,
       requestedIn: requestedTime,
       reason,

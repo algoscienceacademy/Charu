@@ -44,6 +44,7 @@ import {
   BiometricSyncStatus,
 } from '../data/biometricLogsData';
 import { fetchBiometricLogs } from '../services/supabaseService';
+import { supabase } from '../lib/supabase';
 import { toBanglaDigits } from '../data/translations';
 
 interface BiometricLogsProps {
@@ -61,41 +62,64 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
 }) => {
   // Fetch real biometric logs from Supabase
   const [logs, setLogs] = useState<RawBiometricLog[]>([]);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [showTerminalModal, setShowTerminalModal] = useState(false);
+  const [selectedLogForDetail, setSelectedLogForDetail] = useState<RawBiometricLog | null>(null);
 
   const loadBiometricsFromSupabase = async () => {
     setIsRefreshing(true);
     try {
       const rows = await fetchBiometricLogs();
       const mapped: RawBiometricLog[] = rows.map((r: any) => {
-        const emp = employees.find(e => e.empId === r.emp_id || e.deviceCode === r.device_code);
-        const terminal = BIOMETRIC_TERMINALS.find(t => t.id === r.device_sn) || BIOMETRIC_TERMINALS[0];
-        const timePart = (r.punch_time || '').split(' ')[1] || '08:00:00';
-        const vMode = (['fingerprint', 'face', 'rfid', 'palm'].includes(String(r.verify_mode).toLowerCase())
-          ? String(r.verify_mode).toLowerCase()
-          : 'fingerprint') as BiometricVerifyMode;
+        const emp = employees.find(
+          e => e.empId === r.emp_id || e.deviceCode === r.device_code || e.empId === r.device_code
+        );
+        const deviceSn = r.device_sn || 'ZK-205-ADMS';
+        const knownTerminal = BIOMETRIC_TERMINALS.find(t => t.id === deviceSn);
+        const deviceNameEn = knownTerminal?.nameEn || `ZKTeco Gate Terminal (${deviceSn})`;
+        const deviceNameBn = knownTerminal?.nameBn || `জেডকেটেকো গেট টার্মিনাল (${deviceSn})`;
+        const terminalLocationEn = knownTerminal?.locationEn || 'Charu Ceramic Factory, Sreepur, Gazipur';
+        const terminalLocationBn = knownTerminal?.locationBn || 'চারু সিরামিক ফ্যাক্টরি, শ্রীপুর, গাজীপুর';
+        const ipAddress = knownTerminal?.ip || '192.168.3.205';
+
+        const timePart =
+          (r.punch_time || '').split(' ')[1] ||
+          (r.created_at ? new Date(r.created_at).toLocaleTimeString() : '08:00:00');
+
+        const rawMode = String(r.verify_mode || '').toLowerCase();
+        const vMode: BiometricVerifyMode =
+          rawMode.includes('face')
+            ? 'face'
+            : rawMode.includes('card') || rawMode.includes('rfid')
+            ? 'rfid'
+            : rawMode.includes('palm')
+            ? 'palm'
+            : 'fingerprint';
+
         return {
           id: r.id,
           punchTime: r.punch_time,
           dateKey: r.date_key,
           timeStr: timePart,
           empId: r.emp_id,
-          empNameEn: emp?.nameEn || r.emp_name || `User #${r.emp_id}`,
+          empNameEn: emp?.nameEn || r.emp_name || `Employee #${r.emp_id}`,
           empNameBn: emp?.nameBn || r.emp_name || `কর্মী #${r.emp_id}`,
-          deptId: emp?.employment?.deptId || r.dept_id || 'casting',
-          deptNameEn: emp?.employment?.deptName || 'Casting & Moulding',
-          deptNameBn: emp?.employment?.deptName || 'কাস্টিং ও মোল্ডিং',
+          deptId: emp?.employment?.deptId || r.dept_id || 'general',
+          deptNameEn: emp?.employment?.deptName || r.dept_id || 'General Operations',
+          deptNameBn: emp?.employment?.deptName || r.dept_id || 'সাধারণ কারখানা শাখা',
           avatarUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100',
-          deviceId: terminal.id,
-          deviceNameEn: terminal.nameEn,
-          deviceNameBn: terminal.nameBn,
-          terminalLocationEn: terminal.locationEn,
-          terminalLocationBn: terminal.locationBn,
-          ipAddress: terminal.ip,
+          deviceId: deviceSn,
+          deviceNameEn,
+          deviceNameBn,
+          terminalLocationEn,
+          terminalLocationBn,
+          ipAddress,
           verifyMode: vMode,
           punchState: r.status_code === 1 ? 'check_out' : 'check_in',
           syncStatus: 'synced',
           deviceUserId: r.device_code || r.emp_id,
-          matchScore: 98,
+          matchScore: 99,
+          notes: r.source || 'ADMS_CLOUD_PUSH',
         };
       });
       setLogs(mapped);
@@ -108,10 +132,18 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
 
   useEffect(() => {
     loadBiometricsFromSupabase();
+
+    const channel = supabase
+      .channel('biometric_logs_live_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'biometric_logs' }, () => {
+        loadBiometricsFromSupabase();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [employees]);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [showTerminalModal, setShowTerminalModal] = useState(false);
-  const [selectedLogForDetail, setSelectedLogForDetail] = useState<RawBiometricLog | null>(null);
 
   const bdToday = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const bd7d = new Date(Date.now() + 6 * 60 * 60 * 1000 - 6 * 86400000).toISOString().slice(0, 10);
@@ -207,42 +239,9 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
     setCurrentPage(1);
   };
 
-  // Simulate hardware buffer refresh / live punch capture
-  const handleRefreshBuffer = () => {
-    setIsRefreshing(true);
-    setTimeout(() => {
-      // Simulate injecting a fresh real-time punch on Oct 30
-      const now = new Date();
-      const timeStr = `08:${now.getMinutes() < 10 ? '0' + now.getMinutes() : now.getMinutes()}:${now.getSeconds() < 10 ? '0' + now.getSeconds() : now.getSeconds()}`;
-      const newLog: RawBiometricLog = {
-        id: `bio-live-${Date.now().toString().slice(-5)}`,
-        punchTime: `2026-10-30 ${timeStr}`,
-        dateKey: '2026-10-30',
-        timeStr,
-        empId: currentEmpId || '20045',
-        empNameEn: 'Md. Rahim Uddin',
-        empNameBn: 'মোঃ রহিম উদ্দিন',
-        deptId: 'casting',
-        deptNameEn: 'Casting & Moulding',
-        deptNameBn: 'কাস্টিং ও মোল্ডিং',
-        avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
-        deviceId: 'zk-fact-01',
-        deviceNameEn: 'Turnstile Gate 01',
-        deviceNameBn: 'টার্নস্টাইল গেট ০১',
-        terminalLocationEn: 'Factory Main Gate, Tongi',
-        terminalLocationBn: 'কারখানা মেইন গেট, টঙ্গী',
-        ipAddress: '192.168.10.201',
-        verifyMode: 'face',
-        punchState: 'check_in',
-        syncStatus: 'synced',
-        deviceUserId: '1045',
-        matchScore: 99,
-        notes: 'Real-time live push received via ZK Push Protocol port 4370',
-      };
-
-      setLogs(prev => [newLog, ...prev]);
-      setIsRefreshing(false);
-    }, 600);
+  // Real hardware buffer refresh / live punch fetch from Supabase
+  const handleRefreshBuffer = async () => {
+    await loadBiometricsFromSupabase();
   };
 
   const handleExportCSV = () => {
@@ -325,7 +324,7 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
                   {locale === 'bn' ? 'বায়োমেট্রিক ডিভাইস পাঞ্চ লগ' : 'Biometric Device Raw Logs'}
                 </h3>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#EC1C24]/10 text-[#EC1C24] border border-[#EC1C24]/20">
-                  {locale === 'bn' ? 'গত ৩০ দিন (১–৩০ অক্টো ২০২৬)' : 'Last 30 Days (Oct 1–30, 2026)'}
+                  {locale === 'bn' ? `সুপাবেজ রিয়েল বায়োমেট্রিক (${toBanglaDigits(logs.length)}টি পাঞ্চ)` : `Supabase Biometric (${logs.length} Punches)`}
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#E7F6EC] text-[#15803D]">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#15803D] animate-ping" />
