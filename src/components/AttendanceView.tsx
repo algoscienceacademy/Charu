@@ -609,7 +609,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       {/* SUBTAB 2: TEAM SUMMARY GRID (EMPLOYEE × DATE MATRIX) */}
       {subTab === 'teamGrid' && (
         <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden p-5 space-y-4">
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 flex-wrap">
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-[#2A1A1B]">
@@ -629,30 +629,36 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
             {/* Date Range Picker (From Date -> To Date) & Quick Presets */}
             <div className="flex flex-wrap items-center gap-2 bg-[#FAF6F2] p-1.5 rounded-2xl border border-[#EDE4DC]">
-              <div className="flex items-center gap-1.5 text-xs text-[#78686A] font-semibold pl-2">
+              <div className="flex items-center gap-1.5 text-xs text-[#78686A] font-bold pl-2">
                 <Calendar className="w-3.5 h-3.5 text-[#EC1C24]" />
                 <span>{locale === 'bn' ? 'তারিখ রেঞ্জ:' : 'Date Range:'}</span>
               </div>
 
-              <div className="flex items-center gap-1">
-                <input
-                  type="date"
-                  value={fromDate}
-                  max={toDate || bdToday}
-                  onChange={e => setFromDate(e.target.value)}
-                  className="px-2.5 py-1 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
-                  title={locale === 'bn' ? 'শুরুর তারিখ' : 'From Date'}
-                />
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-[#EDE4DC] shadow-2xs">
+                  <span className="text-[10px] uppercase font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শুরু' : 'From'}</span>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    max={toDate || bdToday}
+                    onChange={e => setFromDate(e.target.value)}
+                    className="text-xs font-semibold text-[#2A1A1B] focus:outline-none bg-transparent cursor-pointer"
+                    title={locale === 'bn' ? 'শুরুর তারিখ (From Date)' : 'From Date'}
+                  />
+                </div>
                 <span className="text-xs text-[#8C7B7C] font-bold">—</span>
-                <input
-                  type="date"
-                  value={toDate}
-                  min={fromDate}
-                  max={bdToday}
-                  onChange={e => setToDate(e.target.value)}
-                  className="px-2.5 py-1 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
-                  title={locale === 'bn' ? 'শেষ তারিখ' : 'To Date'}
-                />
+                <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-xl border border-[#EDE4DC] shadow-2xs">
+                  <span className="text-[10px] uppercase font-bold text-[#8C7B7C]">{locale === 'bn' ? 'শেষ' : 'To'}</span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    min={fromDate}
+                    max={bdToday}
+                    onChange={e => setToDate(e.target.value)}
+                    className="text-xs font-semibold text-[#2A1A1B] focus:outline-none bg-transparent cursor-pointer"
+                    title={locale === 'bn' ? 'শেষ তারিখ (To Date)' : 'To Date'}
+                  />
+                </div>
               </div>
 
               {/* Quick Preset Buttons */}
@@ -668,6 +674,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       ? 'bg-[#EC1C24] text-white shadow-xs'
                       : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
                   }`}
+                  title={locale === 'bn' ? 'আজকের উপস্থিতি' : 'Today'}
                 >
                   {locale === 'bn' ? 'আজ' : 'Today'}
                 </button>
@@ -682,6 +689,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       ? 'bg-[#EC1C24] text-white shadow-xs'
                       : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
                   }`}
+                  title={locale === 'bn' ? 'বিগত ৭ দিন' : 'Past 7 Days'}
                 >
                   {locale === 'bn' ? '৭ দিন' : '7 Days'}
                 </button>
@@ -696,6 +704,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       ? 'bg-[#EC1C24] text-white shadow-xs'
                       : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
                   }`}
+                  title={locale === 'bn' ? 'বিগত ১৫ দিন' : 'Past 15 Days'}
                 >
                   {locale === 'bn' ? '১৫ দিন' : '15 Days'}
                 </button>
@@ -710,6 +719,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       ? 'bg-[#EC1C24] text-white shadow-xs'
                       : 'bg-white hover:bg-[#F2ECE6] text-[#78686A]'
                   }`}
+                  title={locale === 'bn' ? 'চলতি মাস (১ম দিন থেকে আজ)' : 'Current Month'}
                 >
                   {locale === 'bn' ? 'চলতি মাস' : 'This Month'}
                 </button>

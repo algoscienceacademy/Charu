@@ -28,11 +28,11 @@ async function getSmtpConfig() {
     // ignore DB fallback
   }
   return {
-    host: process.env.SMTP_HOST || '',
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: Number(process.env.SMTP_PORT || 587),
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || '',
+    user: process.env.SMTP_USER || 'charuhcm@gmail.com',
+    pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
+    from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
   };
 }
 

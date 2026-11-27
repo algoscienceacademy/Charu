@@ -37,11 +37,11 @@ async function getSmtpConfig() {
     // ignore DB fallback
   }
   return {
-    host: process.env.SMTP_HOST || '',
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: Number(process.env.SMTP_PORT || 587),
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || '',
+    user: process.env.SMTP_USER || 'charuhcm@gmail.com',
+    pass: process.env.SMTP_PASS || 'vmteqykearbrhupn',
+    from: process.env.SMTP_FROM || '"Charu Ceramic Industries Ltd." <charuhcm@gmail.com>',
   };
 }
 
@@ -160,6 +160,13 @@ function buildCharuCredentialEmail(params: {
               <tr>
                 <td style="padding:4px 28px 26px;">
                   <a href="${params.portalUrl}" style="display:inline-block;background:#EC1C24;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:13.5px;padding:13px 26px;border-radius:10px;">Sign In to Charu HCM Portal &rarr;</a>
+                </td>
+              </tr>
+              <tr>
+                <td style="background:#FAF7F4;padding:16px 28px;border-top:1px solid #EDE5DD;">
+                  <p style="margin:0;font-size:11px;color:#9A8C8E;">
+                    Sent from: <strong>charuhcm@gmail.com</strong> • Support: <a href="mailto:charuhcm@gmail.com" style="color:#EC1C24;text-decoration:none;">charuhcm@gmail.com</a> • &copy; ${new Date().getFullYear()} Charu Ceramic Industries Ltd.
+                  </p>
                 </td>
               </tr>
             </table>

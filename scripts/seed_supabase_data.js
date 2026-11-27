@@ -80,7 +80,7 @@ async function main() {
       gender: 'male',
       dob: '1985-11-10',
       phone: '01710000001',
-      workEmail: 'sshahrearhossain@gmail.com',
+      workEmail: 'charuhcm@gmail.com',
       homeDistrictId: 'dhaka',
       deptId: 'casting',
       sectionId: 'casting',
