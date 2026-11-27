@@ -133,43 +133,72 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
   // Active category tab for inline related manpower view (all, present, late, absent, leave)
   const [activeCategoryTab, setActiveCategoryTab] = useState<AttendanceMetricCategory>('present');
-  // Live location arrival tracker open/collapse and auto-scroll state
+  // Live location arrival/departure tracker open/collapse, IN/OUT mode, and real-punch sync state
   const [isLiveLocationOpen, setIsLiveLocationOpen] = useState(true);
   const [isAutoScrollActive, setIsAutoScrollActive] = useState(true);
+  const [liveRadarMode, setLiveRadarMode] = useState<'in' | 'out'>('in');
+  const [bottomSerialMode, setBottomSerialMode] = useState<'in' | 'out'>('in');
+  const [bottomDeltaFilter, setBottomDeltaFilter] = useState<'all' | 'early' | 'late'>('all');
   const [selectedTerminalFilter, setSelectedTerminalFilter] = useState<string>('all');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const prevPunchCountRef = useRef<number>(0);
 
-  // Auto-scroll effect for Live Location Ticker
-  useEffect(() => {
-    if (!isAutoScrollActive || !isLiveLocationOpen) return;
-    const interval = setInterval(() => {
-      if (scrollContainerRef.current) {
-        const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
-        if (scrollTop + clientHeight >= scrollHeight - 12) {
-          scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-        } else {
-          scrollContainerRef.current.scrollBy({ top: 76, behavior: 'smooth' });
-        }
-      }
-    }, 2600);
-    return () => clearInterval(interval);
-  }, [isAutoScrollActive, isLiveLocationOpen]);
-
-  // Build real live attendance entries from Supabase employees & attendanceLogs
+  // Build real live attendance entries from Supabase employees & attendanceLogs (deduplicated & aggregated per employee)
   const liveEntries: LiveAttendanceEntry[] = useMemo(() => {
-    let logsForDate = attendanceLogs.filter(l => l.dateKey === selectedDate);
-    if (logsForDate.length === 0 && attendanceLogs.length > 0) {
-      const latestDate = attendanceLogs[0].dateKey;
-      logsForDate = attendanceLogs.filter(l => l.dateKey === latestDate);
-    }
+    const logsForDate = attendanceLogs.filter(l => l.dateKey === selectedDate);
     if (employees.length === 0 && logsForDate.length === 0) return [];
+
+    const toMin = (hhmm?: string | null): number | null => {
+      if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    // Group logs by resolved empId so each employee appears only once per day
+    const groupedLogs = new Map<string, AttendanceRecord[]>();
+    for (const log of logsForDate) {
+      const matchedEmp = employees.find(
+        e => e.empId === log.empId || (e.deviceCode && e.deviceCode === log.empId)
+      );
+      const key = matchedEmp?.empId || log.empId;
+      const list = groupedLogs.get(key) || [];
+      list.push(log);
+      groupedLogs.set(key, list);
+    }
 
     const entries: LiveAttendanceEntry[] = [];
     const seenEmpIds = new Set<string>();
 
-    for (const log of logsForDate) {
-      seenEmpIds.add(log.empId);
-      const emp = employees.find(e => e.empId === log.empId);
+    for (const [resolvedEmpId, list] of groupedLogs.entries()) {
+      seenEmpIds.add(resolvedEmpId);
+      const base = list[0];
+      const emp = employees.find(e => e.empId === resolvedEmpId);
+
+      // Merge all punches for this employee on selectedDate
+      const times: Array<{ str: string; min: number }> = [];
+      let maxWorked = 0;
+      let anyAdjusted = false;
+      let status = base.status;
+      for (const r of list) {
+        const inM = toMin(r.inAt);
+        if (r.inAt && inM !== null) times.push({ str: r.inAt, min: inM });
+        const outM = toMin(r.outAt);
+        if (r.outAt && outM !== null) times.push({ str: r.outAt, min: outM });
+        if (r.workedMinutes > maxWorked) maxWorked = r.workedMinutes;
+        if (r.adjusted) anyAdjusted = true;
+        if (r.status === 'present' || r.inAt) status = 'present';
+      }
+      times.sort((a, b) => a.min - b.min);
+      const earliest = times[0] || null;
+      const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
+      const shiftStartM = toMin(base.shiftStart) ?? 480;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 10 ? earliest.min - shiftStartM : 0;
+      const isLate = lateMinutes > 0;
+      const workedMinutes =
+        earliest && latest
+          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0), 0)
+          : maxWorked;
+
       const cadre: EmployeeCadre =
         emp?.accessTag === 'hod' || emp?.accessTag === 'admin' || emp?.accessTag === 'officer'
           ? 'officer'
@@ -178,44 +207,44 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             : 'worker';
 
       const gateName =
-        log.deptId === 'casting'
+        base.deptId === 'casting'
           ? 'গেট ৩ (কাস্টিং)'
-          : log.deptId === 'packing'
+          : base.deptId === 'packing'
             ? 'গেট ৪ (প্যাকেজিং)'
-            : log.deptId === 'kiln'
+            : base.deptId === 'kiln'
               ? 'গেট ৫ (কিলন)'
-              : log.deptId === 'workshop'
+              : base.deptId === 'workshop'
                 ? 'গেট ২ (ওয়ার্কশপ)'
                 : 'গেট ১ (এডমিন)';
 
       entries.push({
-        id: log.id,
-        empId: log.empId,
-        deviceCode: emp?.deviceCode || log.empId,
-        nameEn: emp?.nameEn || log.empName,
-        nameBn: emp?.nameBn || log.empName,
+        id: base.id,
+        empId: resolvedEmpId,
+        deviceCode: emp?.deviceCode || resolvedEmpId,
+        nameEn: emp?.nameEn || base.empName,
+        nameBn: emp?.nameBn || base.empName,
         photoUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-        deptId: log.deptId,
-        deptNameEn: emp?.employment?.deptName || log.deptId,
-        deptNameBn: emp?.employment?.deptName || log.deptId,
-        sectionId: log.sectionId,
-        sectionNameEn: emp?.employment?.sectionName || log.sectionId,
-        sectionNameBn: emp?.employment?.sectionName || log.sectionId,
+        deptId: base.deptId,
+        deptNameEn: emp?.employment?.deptName || base.deptId,
+        deptNameBn: emp?.employment?.deptName || base.deptId,
+        sectionId: base.sectionId,
+        sectionNameEn: emp?.employment?.sectionName || base.sectionId,
+        sectionNameBn: emp?.employment?.sectionName || base.sectionId,
         designationNameEn: emp?.employment?.designationName || 'Staff',
         designationNameBn: emp?.employment?.designationName || 'কর্মী',
         designationLevel: cadre === 'officer' ? 3 : 6,
         cadre,
-        shiftId: (log.shiftId as any) || 'general',
+        shiftId: (base.shiftId as any) || 'general',
         shiftNameEn: 'General Shift',
         shiftNameBn: 'জেনারেল শিফট',
-        shiftSchedule: `${log.shiftStart} - ${log.shiftEnd}`,
-        inAt: log.inAt,
-        outAt: log.outAt,
-        status: log.status === 'late' ? 'late' : log.status === 'leave' ? 'leave' : log.status === 'absent' ? 'absent' : log.status === 'weeklyOff' ? 'weeklyOff' : 'present',
-        isLate: log.isLate,
-        lateMinutes: log.lateMinutes,
+        shiftSchedule: `${base.shiftStart || '08:00'} - ${base.shiftEnd || '17:00'}`,
+        inAt: earliest ? earliest.str : base.inAt,
+        outAt: latest ? latest.str : base.outAt,
+        status: status === 'late' ? 'late' : status === 'leave' ? 'leave' : status === 'absent' ? 'absent' : status === 'weeklyOff' ? 'weeklyOff' : 'present',
+        isLate,
+        lateMinutes,
         terminal: gateName,
-        todayWorkedMinutes: log.workedMinutes,
+        todayWorkedMinutes: workedMinutes,
       });
     }
 
@@ -308,17 +337,79 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return calculateLateAnalytics(filteredEntries);
   }, [filteredEntries]);
 
-  // Chronological arrivals for Live Location stream ("কে কার আগে আসছে, কে পরে আসছে")
+  // Chronological arrivals & departures for Live Location stream ("রিয়েল পাঞ্চ অনুযায়ী")
   const liveArrivalEntries = useMemo(() => {
-    const arrived = liveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '');
-    const sorted = sortChronologicalArrivals(arrived);
+    const base =
+      liveRadarMode === 'in'
+        ? liveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '')
+        : liveEntries.filter(e => e.outAt !== null && e.outAt !== undefined && e.outAt !== '');
+
+    const sorted =
+      liveRadarMode === 'in'
+        ? sortChronologicalArrivals(base)
+        : [...base]
+            .sort((a, b) => (b.outAt || '').localeCompare(a.outAt || ''))
+            .map((e, idx) => ({ ...e, rank: idx + 1 }));
+
     if (!selectedTerminalFilter || selectedTerminalFilter === 'all') return sorted;
     return sorted.filter(e => {
       const term = (e.terminal || '').toLowerCase();
       const filter = selectedTerminalFilter.toLowerCase();
       return term.includes(filter) || filter.includes(term);
     });
-  }, [liveEntries, selectedTerminalFilter]);
+  }, [liveEntries, selectedTerminalFilter, liveRadarMode]);
+
+  // Real-punch-driven scroll: only scrolls smoothly to the newest punch when real punches change
+  useEffect(() => {
+    if (!isAutoScrollActive || !isLiveLocationOpen) return;
+    if (liveArrivalEntries.length !== prevPunchCountRef.current) {
+      prevPunchCountRef.current = liveArrivalEntries.length;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, [liveArrivalEntries.length, isAutoScrollActive, isLiveLocationOpen]);
+
+  // Helper to format early/late minutes or hours
+  const formatDeltaText = (diffMin: number, isBn: boolean, positiveLabelBn: string, negativeLabelBn: string, positiveLabelEn: string, negativeLabelEn: string) => {
+    const abs = Math.abs(diffMin);
+    const hrs = Math.floor(abs / 60);
+    const mins = abs % 60;
+    const timeStr = isBn
+      ? hrs > 0
+        ? `${toBanglaDigits(hrs)} ঘণ্টা ${toBanglaDigits(mins)} মি.`
+        : `${toBanglaDigits(mins)} মি.`
+      : hrs > 0
+      ? `${hrs}h ${mins}m`
+      : `${mins}m`;
+    if (diffMin === 0) return isBn ? 'ঠিক সময়ে' : 'Exact Time';
+    if (diffMin > 0) return isBn ? `${timeStr} ${positiveLabelBn}` : `${timeStr} ${positiveLabelEn}`;
+    return isBn ? `${timeStr} ${negativeLabelBn}` : `${timeStr} ${negativeLabelEn}`;
+  };
+
+  // Fixed Bottom Serial List (Chronological IN or OUT with exact early/late delta)
+  const bottomSerialEntries = useMemo(() => {
+    const toMinLocal = (hhmm?: string | null) => {
+      if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    const list = filteredEntries
+      .filter(e => (bottomSerialMode === 'in' ? Boolean(e.inAt) : Boolean(e.outAt)))
+      .map(e => {
+        const refMin = bottomSerialMode === 'in' ? 480 : 1020; // 08:00 IN, 17:00 OUT
+        const punchStr = bottomSerialMode === 'in' ? e.inAt : e.outAt;
+        const punchMin = toMinLocal(punchStr) ?? refMin;
+        const deltaMin = punchMin - refMin; // negative = early, positive = late / after shift
+        return { entry: e, punchStr: punchStr || '--:--', punchMin, deltaMin };
+      })
+      .sort((a, b) => a.punchMin - b.punchMin);
+
+    if (bottomDeltaFilter === 'early') return list.filter(x => x.deltaMin < 0);
+    if (bottomDeltaFilter === 'late') return list.filter(x => x.deltaMin > 0);
+    return list;
+  }, [filteredEntries, bottomSerialMode, bottomDeltaFilter]);
 
   // Related manpower entries displayed directly below the Manpower Summary Dashboard
   const relatedCategoryEntries = useMemo(() => {
@@ -1117,8 +1208,29 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 </div>
               </div>
 
-              {/* Live Location Controls: Auto-Scroll Toggle + Collapse */}
+              {/* Live Location Controls: IN/OUT Toggle + Real-Punch Sync + Collapse */}
               <div className="flex items-center gap-2 self-start sm:self-auto shrink-0 flex-wrap">
+                <div className="inline-flex p-0.5 rounded-xl bg-slate-800 border border-slate-700 text-[11px] font-extrabold">
+                  <button
+                    type="button"
+                    onClick={() => setLiveRadarMode('in')}
+                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                      liveRadarMode === 'in' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'ইন টাইম (IN Live)' : 'IN Time Live'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiveRadarMode('out')}
+                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
+                      liveRadarMode === 'out' ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'আউট টাইম (OUT Live)' : 'OUT Time Live'}
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setIsAutoScrollActive(!isAutoScrollActive)}
@@ -1127,17 +1239,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
                       : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
                   }`}
-                  title={isAutoScrollActive ? 'অটো-স্ক্রোল বিরতি দিন' : 'অটো-স্ক্রোল চালু করুন'}
                 >
                   {isAutoScrollActive ? (
                     <>
                       <Pause className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>{locale === 'bn' ? 'অটো-স্ক্রোল চলছে' : 'Auto-Scroll ON'}</span>
+                      <span>{locale === 'bn' ? 'লাইভ পাঞ্চ সিঙ্ক' : 'Live Punch Sync'}</span>
                     </>
                   ) : (
                     <>
                       <Play className="w-3.5 h-3.5 text-slate-300" />
-                      <span>{locale === 'bn' ? 'স্ক্রোল চালু করুন' : 'Start Scroll'}</span>
+                      <span>{locale === 'bn' ? 'সিঙ্ক পজ করা' : 'Sync Paused'}</span>
                     </>
                   )}
                 </button>
@@ -1279,12 +1390,28 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                             </div>
                           </div>
 
-                          {/* Right: Arrival Time & Gate Location */}
+                          {/* Right: Arrival/Departure Time & Gate Location */}
                           <div className="text-right shrink-0 pl-2">
-                            <div className="text-xs sm:text-sm font-black text-emerald-400">
-                              {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt}
-                              <span className="text-[9px] font-normal text-slate-400 ml-0.5">AM</span>
+                            <div className={`text-xs sm:text-sm font-black ${liveRadarMode === 'out' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                              {liveRadarMode === 'out' ? (
+                                <>
+                                  <span className="text-[9px] text-slate-400 mr-1">OUT:</span>
+                                  {locale === 'bn' ? toBanglaDigits(entry.outAt!) : entry.outAt}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-[9px] text-slate-400 mr-1">IN:</span>
+                                  {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt}
+                                </>
+                              )}
                             </div>
+                            {entry.inAt && entry.outAt && (
+                              <div className="text-[9.5px] text-slate-300 font-mono">
+                                {liveRadarMode === 'in'
+                                  ? `OUT: ${entry.outAt}`
+                                  : `IN: ${entry.inAt}`}
+                              </div>
+                            )}
                             <div className="text-[10px] text-slate-400 flex items-center justify-end gap-1 mt-0.5">
                               <MapPin className="w-2.5 h-2.5 text-[#EC1C24]" />
                               <span className="truncate max-w-[120px] sm:max-w-none">{entry.terminal}</span>
@@ -1977,6 +2104,169 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* ========================================================
+              SECTION 6: ফিক্সড সিরিয়াল — কে কার আগে ঢুকছে / কে কার আগে যাচ্ছে
+              ======================================================== */}
+          <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden">
+            <div className="p-4 bg-[#0D0D0D] text-white border-b-2 border-[#EC1C24] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-extrabold">
+                  {locale === 'bn'
+                    ? 'ফিক্সড সিরিয়াল — কে কার আগে ঢুকছে ও কে কার আগে যাচ্ছে'
+                    : 'Fixed Chronological Serial — Who Arrived & Departed First'}
+                </h4>
+                <p className="text-[11px] text-white/60">
+                  {locale === 'bn'
+                    ? 'ক্লিক করে দেখুন কে কত মিনিট/ঘণ্টা আগে বা পরে প্রবেশ ও প্রস্থান করেছে (শিফট: ০৮:০০ - ১৭:০০)'
+                    : 'Click to inspect exact early/late arrival and departure differences (Shift: 08:00 - 17:00)'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex p-0.5 rounded-xl bg-white/10 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBottomSerialMode('in');
+                      setBottomDeltaFilter('all');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      bottomSerialMode === 'in' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'কে কার আগে ঢুকছে (IN)' : 'IN Serial'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBottomSerialMode('out');
+                      setBottomDeltaFilter('all');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      bottomSerialMode === 'out' ? 'bg-amber-400 text-slate-950 font-black' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'কে কার আগে যাচ্ছে (OUT)' : 'OUT Serial'}
+                  </button>
+                </div>
+
+                <div className="inline-flex p-0.5 rounded-xl bg-white/10 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setBottomDeltaFilter('all')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      bottomDeltaFilter === 'all' ? 'bg-[#EC1C24] text-white' : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {locale === 'bn' ? 'সকল' : 'All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBottomDeltaFilter('early')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      bottomDeltaFilter === 'early' ? 'bg-emerald-500 text-slate-950' : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {bottomSerialMode === 'in'
+                      ? locale === 'bn' ? 'আগে ঢুকেছে' : 'Early IN'
+                      : locale === 'bn' ? 'আগে গেছে' : 'Early OUT'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBottomDeltaFilter('late')}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                      bottomDeltaFilter === 'late' ? 'bg-amber-400 text-slate-950' : 'text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {bottomSerialMode === 'in'
+                      ? locale === 'bn' ? 'পরে ঢুকেছে (Late)' : 'Late IN'
+                      : locale === 'bn' ? 'পরে গেছে (OT)' : 'Late OUT'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC] sticky top-0">
+                  <tr>
+                    <th className="p-3 w-14">{locale === 'bn' ? 'সিরিয়াল' : 'Rank'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'কর্মী' : 'Employee'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'বিভাগ / গেট' : 'Section / Gate'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'ইন টাইম' : 'IN Time'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'আউট টাইম' : 'OUT Time'}</th>
+                    <th className="p-3 text-right">
+                      {bottomSerialMode === 'in'
+                        ? locale === 'bn' ? 'সময় ব্যবধান (০৮:০০ থেকে)' : 'Delta vs 08:00'
+                        : locale === 'bn' ? 'সময় ব্যবধান (১৭:০০ থেকে)' : 'Delta vs 17:00'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDE4DC]">
+                  {bottomSerialEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-[#8C7B7C]">
+                        {locale === 'bn' ? 'কোনো রিয়েল পাঞ্চ রেকর্ড পাওয়া যায়নি' : 'No real punch records found'}
+                      </td>
+                    </tr>
+                  ) : (
+                    bottomSerialEntries.map((item, idx) => {
+                      const deltaText =
+                        bottomSerialMode === 'in'
+                          ? formatDeltaText(item.deltaMin, locale === 'bn', 'পরে ঢুকেছে', 'আগে ঢুকেছে', 'after 08:00', 'early')
+                          : formatDeltaText(item.deltaMin, locale === 'bn', 'পরে গেছে (OT)', 'আগে গেছে', 'after 17:00', 'early');
+                      return (
+                        <tr
+                          key={`${item.entry.empId}-${idx}`}
+                          onClick={() => handleOpenCategoryDrilldown(bottomSerialMode === 'in' && item.entry.isLate ? 'late' : 'present')}
+                          className="hover:bg-[#FBF6F2] cursor-pointer transition"
+                        >
+                          <td className="p-3 font-black text-[#2A1A1B]">
+                            #{locale === 'bn' ? toBanglaDigits(idx + 1) : idx + 1}
+                          </td>
+                          <td className="p-3 font-bold text-[#2A1A1B]">
+                            <div className="flex items-center gap-2">
+                              <img
+                                src={item.entry.photoUrl}
+                                alt={item.entry.nameEn}
+                                className="w-7 h-7 rounded-full object-cover border border-[#EDE4DC]"
+                              />
+                              <div>
+                                <div>{locale === 'bn' ? item.entry.nameBn : item.entry.nameEn}</div>
+                                <div className="text-[10px] text-[#8C7B7C] font-mono">#{item.entry.empId}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="p-3 text-[#78686A]">
+                            <div>{locale === 'bn' ? item.entry.deptNameBn : item.entry.deptNameEn}</div>
+                            <div className="text-[10px] text-[#8C7B7C]">{item.entry.terminal}</div>
+                          </td>
+                          <td className="p-3 font-mono font-bold text-emerald-700">{item.entry.inAt || '-'}</td>
+                          <td className="p-3 font-mono font-bold text-amber-700">{item.entry.outAt || '-'}</td>
+                          <td className="p-3 text-right">
+                            <span
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                                bottomSerialMode === 'in'
+                                  ? item.deltaMin <= 0
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-red-50 text-[#EC1C24]'
+                                  : item.deltaMin >= 0
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {deltaText}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
 
