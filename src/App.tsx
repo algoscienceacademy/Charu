@@ -1422,6 +1422,8 @@ export default function App() {
                 attendanceLogs={attendanceLogs}
                 employees={employees}
                 shifts={shifts}
+                leaveRequests={leaveRequests}
+                holidays={holidays}
                 canManualEntry={canAccess('manual_attendance_entry')}
                 canViewTeam={canAccess('view_team_attendance')}
                 canViewBiometricLogs={canAccess('view_biometric_logs')}

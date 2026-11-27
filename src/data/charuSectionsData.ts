@@ -17,6 +17,15 @@ export interface FactorySection {
 
 export const CHARU_FACTORY_SECTIONS: FactorySection[] = [
   {
+    id: 'ho',
+    code: 'SEC-00',
+    nameEn: 'HO',
+    nameBn: 'এইচও (হেড অফিস)',
+    category: 'Head Office',
+    descriptionEn: 'Head Office management, accounts, HR, admin, and corporate operations',
+    descriptionBn: 'হেড অফিস ব্যবস্থাপনা, হিসাব, এইচআর, প্রশাসন ও কর্পোরেট কার্যক্রম',
+  },
+  {
     id: 'common',
     code: 'SEC-01',
     nameEn: 'Common',

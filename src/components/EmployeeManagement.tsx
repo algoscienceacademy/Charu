@@ -418,7 +418,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 onChange={e => setSectionFilter(e.target.value)}
                 className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
               >
-                <option value="all">সকল সেকশন (১৮টি)</option>
+                <option value="all">সকল সেকশন ({CHARU_FACTORY_SECTIONS.length}টি)</option>
                 {CHARU_FACTORY_SECTIONS.map(s => (
                   <option key={s.id} value={s.nameEn}>
                     {s.nameEn} ({s.nameBn})

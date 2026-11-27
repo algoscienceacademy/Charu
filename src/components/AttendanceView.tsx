@@ -21,12 +21,14 @@ import {
   ChevronRight,
   Info,
   Fingerprint,
+  FileSpreadsheet,
 } from 'lucide-react';
-import { AttendanceRecord, Employee, Locale, Role, Shift } from '../types';
+import { AttendanceRecord, Employee, Holiday, LeaveRequest, Locale, Role, Shift } from '../types';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
 import { LiveAttendanceMonitor } from './LiveAttendanceMonitor';
+import { ExcelAttendanceDatabase } from './ExcelAttendanceDatabase';
 
 interface AttendanceViewProps {
   currentEmpId: string;
@@ -35,6 +37,8 @@ interface AttendanceViewProps {
   attendanceLogs: AttendanceRecord[];
   employees: Employee[];
   shifts: Shift[];
+  leaveRequests?: LeaveRequest[];
+  holidays?: Holiday[];
   onRequestAdjustment: (record: AttendanceRecord) => void;
   onManualAttendanceSave: (record: Partial<AttendanceRecord>) => void;
   canManualEntry?: boolean;
@@ -49,6 +53,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   attendanceLogs,
   employees,
   shifts,
+  leaveRequests = [],
+  holidays = [],
   onRequestAdjustment,
   onManualAttendanceSave,
   canManualEntry,
@@ -69,7 +75,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return d.toISOString().slice(0, 10);
   };
 
-  const [subTab, setSubTab] = useState<'myLog' | 'teamGrid' | 'liveMonitor' | 'manualEntry' | 'biometricLogs'>(
+  const [subTab, setSubTab] = useState<'myLog' | 'teamGrid' | 'excelDb' | 'liveMonitor' | 'manualEntry' | 'biometricLogs'>(
     isManager ? 'teamGrid' : 'myLog'
   );
   const [selectedMonth, setSelectedMonth] = useState<string>(bdToday.slice(0, 7)); // YYYY-MM
@@ -322,6 +328,20 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               }`}
             >
               {locale === 'bn' ? 'টিম সামারি গ্রিড' : 'Employee Summary Grid'}
+            </button>
+          )}
+
+          {showTeamGrid && (
+            <button
+              onClick={() => setSubTab('excelDb')}
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 ${
+                subTab === 'excelDb'
+                  ? 'bg-[#15803D] text-white shadow-sm'
+                  : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'এক্সেল হাজিরা ডেটাবেস' : 'Excel Database'}</span>
             </button>
           )}
 
@@ -746,9 +766,9 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] max-w-[220px]"
               >
                 <option value="all">
-                  {locale === 'bn' ? 'সকল বিভাগ (১৭টি সেকশন)' : 'All Departments (17 Sections)'}
+                  {locale === 'bn' ? `সকল বিভাগ (${CHARU_FACTORY_SECTIONS.length}টি সেকশন)` : `All Departments (${CHARU_FACTORY_SECTIONS.length} Sections)`}
                 </option>
-                <optgroup label={locale === 'bn' ? 'কারখানা মূল সেকশনসমূহ (১৭টি)' : 'Factory Core Sections (17)'}>
+                <optgroup label={locale === 'bn' ? `কারখানা ও এইচও সেকশনসমূহ (${CHARU_FACTORY_SECTIONS.length}টি)` : `HO & Factory Core Sections (${CHARU_FACTORY_SECTIONS.length})`}>
                   {CHARU_FACTORY_SECTIONS.map(sec => (
                     <option key={sec.id} value={sec.id}>
                       {sec.code}: {locale === 'bn' ? sec.nameBn : sec.nameEn}
@@ -948,6 +968,18 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {/* SUBTAB 2B: EXCEL ATTENDANCE DATABASE */}
+      {subTab === 'excelDb' && showTeamGrid && (
+        <ExcelAttendanceDatabase
+          employees={employees}
+          attendanceLogs={attendanceLogs}
+          leaveRequests={leaveRequests}
+          holidays={holidays}
+          locale={locale}
+          onSelectDayRecord={rec => setSelectedDayDetail(rec)}
+        />
       )}
 
       {/* SUBTAB 3: MANUAL ATTENDANCE ENTRY (HR ONLY) */}
