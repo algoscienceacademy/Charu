@@ -431,7 +431,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
               required
               value={smtpUser}
               onChange={e => setSmtpUser(e.target.value)}
-              placeholder="sshahrearhossain@gmail.com"
+              placeholder="charuhcm@gmail.com"
               className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
             />
             <input
@@ -449,7 +449,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
               type="text"
               value={smtpFrom}
               onChange={e => setSmtpFrom(e.target.value)}
-              placeholder='Charu Ceramic Industries Ltd. <sshahrearhossain@gmail.com>'
+              placeholder='Charu Ceramic Industries Ltd. <charuhcm@gmail.com>'
               className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white"
             />
             <input
