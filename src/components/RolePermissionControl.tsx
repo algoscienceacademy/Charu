@@ -556,6 +556,46 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Roster Upload & Manual Update RBAC Strip */}
+        <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div>
+            <div className="font-extrabold text-amber-300">
+              {locale === 'bn'
+                ? 'রোস্টার আপলোড ও ম্যানুয়াল আপডেট ক্ষমতা (HOD নিজ সেকশন / Admin সকল সেকশন)'
+                : 'Roster Upload & Manual Shift Update Permissions'}
+            </div>
+            <div className="text-[11px] text-white/65">
+              {locale === 'bn'
+                ? 'এইচওডি-র জন্য রোস্টার ট্যাব, মাসিক রোস্টার আপলোড এবং ম্যানুয়াল শিফট/বদলি আপডেট চালু বা বন্ধ করুন।'
+                : 'Control who can view Roster, upload monthly rosters, and perform manual shift swaps.'}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: 'manage_shifts_roster', labelBn: 'HOD রোস্টার ট্যাব', labelEn: 'HOD Roster Tab' },
+              { id: 'upload_section_roster', labelBn: 'HOD রোস্টার আপলোড', labelEn: 'HOD Roster Upload' },
+              { id: 'manual_update_roster', labelBn: 'HOD ম্যানুয়াল বদলি', labelEn: 'HOD Manual Swap' },
+            ].map(item => {
+              const on = permissions.hod?.[item.id] === true;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onUpdatePermissions(toggleRolePermission(permissions, 'hod', item.id))}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border cursor-pointer transition ${
+                    on
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                      : 'bg-white/10 text-white/70 border-white/15 hover:text-white'
+                  }`}
+                >
+                  {on ? '✓ ' : '✕ '}
+                  {locale === 'bn' ? item.labelBn : item.labelEn}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* CHECKLIST BY CATEGORIES */}

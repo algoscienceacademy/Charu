@@ -88,6 +88,8 @@ export interface Employee {
       customDates?: string[];
     };
     weeklyOffUpdatedBy?: string;
+    dailyRoster?: Record<string, 'A' | 'B' | 'N' | 'G' | 'D/O'>;
+    rosterSwapNotes?: Record<string, string>;
   };
   status: EmployeeStatus;
   separation?: {

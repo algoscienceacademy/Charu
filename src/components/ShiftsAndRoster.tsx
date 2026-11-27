@@ -1,22 +1,72 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * Charu HCM — Shifts Master, Roster Grid & 2026 Holiday Calendar
- * Conforms to PRD §5.5, App-Flow F10, and Schema §2.5–§2.7
+ *
+ * Charu HCM — Shifts Master, ID/Section Weekly-Off Control, Monthly Roster Upload & Manual Shift Swap
+ * Supports:
+ * - Role-based scoping: Admin (All Sections) vs HOD (Own Section Only)
+ * - Fast ID + Section search across 1,400+ employees
+ * - Monthly Excel/CSV Duty Roster Upload (A, B, N, G, D/O codes) with Month & Section confirmation
+ * - Manual Roster Update & Emergency Shift Swap (replacement employee + reason)
  */
 
-import React, { useState } from 'react';
-import { Clock, Calendar, Users, Moon, Sun, Lock, ShieldCheck, Plus } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  Clock,
+  Calendar,
+  Search,
+  Upload,
+  FileSpreadsheet,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Download,
+  ArrowLeftRight,
+  ShieldAlert,
+  Lock,
+} from 'lucide-react';
 import { Employee, Holiday, Locale, Role, Shift } from '../types';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { formatLocalizedDate, toBanglaDigits } from '../data/translations';
+
+type RosterCode = 'A' | 'B' | 'N' | 'G' | 'D/O';
+
+interface ParsedRosterRow {
+  slNo: string;
+  excelId: string;
+  name: string;
+  designation: string;
+  matchedEmp: Employee | null;
+  dayCodes: Record<number, RosterCode>;
+  counts: Record<RosterCode, number>;
+}
 
 interface ShiftsAndRosterProps {
   shifts: Shift[];
   holidays: Holiday[];
   employees: Employee[];
   currentRole: Role;
+  currentEmpId?: string;
+  currentUserDeptIds?: string[];
+  currentUserDeptName?: string;
   locale: Locale;
+  canUploadRoster?: boolean;
+  canManualUpdateRoster?: boolean;
   onUpdateWeeklyOff: (empId: string, weekday: number) => void;
+  onBulkUpdateEmployees?: (updatedEmps: Employee[]) => void;
+  onUpdateEmployeeSchedule?: (updatedEmp: Employee) => void;
+}
+
+function normalizeRosterCode(raw: unknown): RosterCode | null {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return null;
+  if (s === 'D/O' || s === 'DO' || s === 'OFF' || s === 'W/O') return 'D/O';
+  if (s === 'A' || s === 'SHIFT A') return 'A';
+  if (s === 'B' || s === 'SHIFT B') return 'B';
+  if (s === 'N' || s === 'NIGHT') return 'N';
+  if (s === 'G' || s === 'GEN' || s === 'GENERAL') return 'G';
+  return null;
 }
 
 export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
@@ -24,156 +74,567 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
   holidays,
   employees,
   currentRole,
+  currentEmpId = '',
+  currentUserDeptIds = [],
+  currentUserDeptName = '',
   locale,
+  canUploadRoster = true,
+  canManualUpdateRoster = true,
   onUpdateWeeklyOff,
+  onBulkUpdateEmployees,
+  onUpdateEmployeeSchedule,
 }) => {
-  const isHRManager = ['superAdmin', 'hrManager'].includes(currentRole);
-  const [tab, setTab] = useState<'shifts' | 'weeklyOff' | 'holidays'>('shifts');
+  const isAdmin = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
+  const isHod = ['hod', 'supervisor'].includes(currentRole);
+  const isEmployeeOnly = !isAdmin && !isHod;
+
+  const bdToday = useMemo(() => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10), []);
+  const [tab, setTab] = useState<'weeklyOff' | 'rosterUpload' | 'manualSwap' | 'shiftsHolidays'>('weeklyOff');
+
+  // HOD section tokens
+  const hodAllowedTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    (currentUserDeptIds || []).forEach(id => {
+      if (id && id !== 'all') tokens.add(id.trim().toLowerCase());
+    });
+    if (currentUserDeptName && currentUserDeptName.toLowerCase() !== 'all') {
+      tokens.add(currentUserDeptName.trim().toLowerCase());
+    }
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    if (selfEmp) {
+      if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
+      if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
+      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+    }
+    return Array.from(tokens).filter(Boolean);
+  }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
+
+  // Scope employees: Admin = All, HOD = Own Section Only
+  const scopedEmployees = useMemo(() => {
+    if (isAdmin) return employees;
+    if (isHod) {
+      if (hodAllowedTokens.length === 0) {
+        return employees.filter(e => e.empId === currentEmpId);
+      }
+      return employees.filter(e => {
+        const hay = [
+          e.employment?.sectionId,
+          e.employment?.sectionName,
+          e.employment?.deptId,
+          e.employment?.deptName,
+        ]
+          .filter(Boolean)
+          .map(s => String(s).toLowerCase());
+        return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+      });
+    }
+    return [];
+  }, [employees, isAdmin, isHod, hodAllowedTokens, currentEmpId]);
+
+  // Tab 1: ID + Section Search for Weekly Off
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('all');
+
+  const filteredWeeklyEmployees = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return scopedEmployees.filter(emp => {
+      if (sectionFilter !== 'all') {
+        const sId = (emp.employment?.sectionId || '').toLowerCase();
+        const sName = (emp.employment?.sectionName || '').toLowerCase();
+        const dName = (emp.employment?.deptName || '').toLowerCase();
+        const target = sectionFilter.toLowerCase();
+        if (sId !== target && sName !== target && dName !== target) return false;
+      }
+      if (q) {
+        const hay = `${emp.empId} ${emp.deviceCode || ''} ${emp.nameEn} ${emp.nameBn} ${
+          emp.employment?.sectionName || ''
+        } ${emp.employment?.designationName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [scopedEmployees, sectionFilter, searchQuery]);
+
+  // Tab 2: Monthly Roster Upload state
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const [uploadMonth, setUploadMonth] = useState<string>(bdToday.slice(0, 7));
+  const [uploadSection, setUploadSection] = useState<string>(() => {
+    if (isHod && hodAllowedTokens[0]) return hodAllowedTokens[0];
+    return 'Laboratory';
+  });
+  const [uploadFileName, setUploadFileName] = useState<string>('');
+  const [parsedRoster, setParsedRoster] = useState<ParsedRosterRow[]>([]);
+  const [uploadConfirmed, setUploadConfirmed] = useState<boolean>(false);
+  const [uploadStatusMsg, setUploadStatusMsg] = useState<string | null>(null);
+
+  const handleDownloadSampleTemplate = () => {
+    const daysInMon = new Date(
+      Date.UTC(Number(uploadMonth.slice(0, 4)) || 2026, Number(uploadMonth.slice(5, 7)) || 11, 0)
+    ).getUTCDate();
+    const dayNums = Array.from({ length: daysInMon }, (_, i) => i + 1);
+    const aoa: Array<Array<string | number>> = [
+      ['Charu Ceramic Industries Ltd.'],
+      [`${uploadSection} section Duty roster month of ${uploadMonth}`],
+      ['SL/No.', 'ID', 'Name', 'Designation', ...dayNums],
+    ];
+    scopedEmployees.slice(0, 25).forEach((emp, idx) => {
+      aoa.push([
+        idx + 1,
+        emp.empId,
+        emp.nameEn,
+        emp.employment?.designationName || 'Operator',
+        ...dayNums.map(d => {
+          const dt = `${uploadMonth}-${String(d).padStart(2, '0')}`;
+          const dow = new Date(`${dt}T00:00:00Z`).getUTCDay();
+          return dow === (emp.schedule?.weeklyOff?.weekday ?? 5) ? 'D/O' : 'G';
+        }),
+      ]);
+    });
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Roster');
+    XLSX.writeFile(wb, `Roster_Template_${uploadSection}_${uploadMonth}.xlsx`);
+  };
+
+  const handleRosterFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadFileName(file.name);
+    setUploadStatusMsg(null);
+    setUploadConfirmed(false);
+
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' });
+
+    // Find day header row (has 1, 2, 3...) and column header row (SL/No., Name, Designation)
+    let dayRowIdx = -1;
+    let colHeaderIdx = -1;
+    for (let i = 0; i < Math.min(8, aoa.length); i++) {
+      const nums = aoa[i].filter(c => Number(c) >= 1 && Number(c) <= 31).length;
+      if (nums >= 15) dayRowIdx = i;
+      const low = aoa[i].map(c => String(c || '').trim().toLowerCase());
+      if (low.some(c => c === 'name' || c.includes('name of employee'))) colHeaderIdx = i;
+    }
+
+    if (dayRowIdx === -1 && colHeaderIdx === -1) {
+      alert(locale === 'bn' ? 'সঠিক রোস্টার ফরম্যাট পাওয়া যায়নি।' : 'Could not detect roster day columns (1..31).');
+      return;
+    }
+
+    const dayRow = aoa[dayRowIdx >= 0 ? dayRowIdx : colHeaderIdx];
+    const headerRow = aoa[colHeaderIdx >= 0 ? colHeaderIdx : dayRowIdx].map(c =>
+      String(c || '').trim().toLowerCase()
+    );
+
+    const colSl = headerRow.findIndex(h => h.includes('sl'));
+    const colId = headerRow.findIndex(h => h === 'id' || h === 'emp id' || h === 'employee id');
+    const colName = headerRow.findIndex(h => h === 'name' || h.includes('name of employee'));
+    const colDesig = headerRow.findIndex(h => h.includes('designation'));
+
+    const dayColMap: Array<{ colIdx: number; dayNum: number }> = [];
+    dayRow.forEach((cell, idx) => {
+      const n = Number(String(cell || '').trim());
+      if (Number.isInteger(n) && n >= 1 && n <= 31) {
+        dayColMap.push({ colIdx: idx, dayNum: n });
+      }
+    });
+
+    const dataStartIdx = Math.max(dayRowIdx, colHeaderIdx) + 1;
+    const result: ParsedRosterRow[] = [];
+
+    for (let r = dataStartIdx; r < aoa.length; r++) {
+      const row = aoa[r];
+      const rawName = String(colName >= 0 ? row[colName] : row[1] || '').trim();
+      const rawId = colId >= 0 ? String(row[colId] || '').trim() : '';
+      if (!rawName && !rawId) continue;
+      if (rawName.toLowerCase().includes('total')) continue;
+
+      const dayCodes: Record<number, RosterCode> = {};
+      const counts: Record<RosterCode, number> = { A: 0, B: 0, N: 0, G: 0, 'D/O': 0 };
+      for (const { colIdx, dayNum } of dayColMap) {
+        const code = normalizeRosterCode(row[colIdx]);
+        if (code) {
+          dayCodes[dayNum] = code;
+          counts[code]++;
+        }
+      }
+
+      // Match employee by ID first, then by Name within scopedEmployees
+      let matchedEmp: Employee | null = null;
+      if (rawId) {
+        matchedEmp =
+          scopedEmployees.find(
+            emp =>
+              String(emp.empId).trim().toLowerCase() === rawId.toLowerCase() ||
+              String(emp.deviceCode || '').trim().toLowerCase() === rawId.toLowerCase()
+          ) || null;
+      }
+      if (!matchedEmp && rawName) {
+        const normName = rawName.toLowerCase().replace(/\s+/g, ' ');
+        matchedEmp =
+          scopedEmployees.find(
+            emp =>
+              (emp.nameEn || '').trim().toLowerCase().replace(/\s+/g, ' ') === normName ||
+              (emp.nameBn || '').trim().toLowerCase().replace(/\s+/g, ' ') === normName
+          ) || null;
+      }
+
+      result.push({
+        slNo: colSl >= 0 ? String(row[colSl] || '').trim() : String(result.length + 1),
+        excelId: rawId,
+        name: rawName,
+        designation: colDesig >= 0 ? String(row[colDesig] || '').trim() : '',
+        matchedEmp,
+        dayCodes,
+        counts,
+      });
+    }
+
+    setParsedRoster(result);
+  };
+
+  const handleConfirmApplyRoster = () => {
+    if (!uploadConfirmed) {
+      alert(
+        locale === 'bn'
+          ? 'দয়া করে মাস এবং সেকশন নিশ্চিত করতে চেকবক্সে টিক দিন।'
+          : 'Please check the confirmation box for Month and Section before updating.'
+      );
+      return;
+    }
+
+    const updatedEmployees: Employee[] = [];
+    for (const row of parsedRoster) {
+      if (!row.matchedEmp) continue;
+      const emp = row.matchedEmp;
+      const existingRoster = { ...(emp.schedule?.dailyRoster || {}) };
+      const existingCustomOffs = new Set(
+        (emp.schedule?.weeklyOff?.customDates || []).filter(d => !d.startsWith(uploadMonth))
+      );
+
+      Object.entries(row.dayCodes).forEach(([dayStr, code]) => {
+        const dateKey = `${uploadMonth}-${String(dayStr).padStart(2, '0')}`;
+        existingRoster[dateKey] = code;
+        if (code === 'D/O') {
+          existingCustomOffs.add(dateKey);
+        }
+      });
+
+      updatedEmployees.push({
+        ...emp,
+        schedule: {
+          ...emp.schedule,
+          weeklyOff: {
+            ...emp.schedule.weeklyOff,
+            customDates: Array.from(existingCustomOffs).sort(),
+          },
+          dailyRoster: existingRoster,
+          weeklyOffUpdatedBy: currentEmpId || currentRole,
+        },
+      });
+    }
+
+    if (updatedEmployees.length === 0) {
+      alert(locale === 'bn' ? 'কোনো কর্মীর আইডি বা নাম ম্যাচ হয়নি।' : 'No matching employees found to update.');
+      return;
+    }
+
+    if (onBulkUpdateEmployees) {
+      onBulkUpdateEmployees(updatedEmployees);
+    } else if (onUpdateEmployeeSchedule) {
+      updatedEmployees.forEach(u => onUpdateEmployeeSchedule(u));
+    }
+
+    setUploadStatusMsg(
+      locale === 'bn'
+        ? `${updatedEmployees.length} জন কর্মীর ${uploadMonth} মাসের রোস্টার (A/B/N/G ও D/O) সফলভাবে অটো-আপডেট হয়েছে!`
+        : `Successfully auto-updated ${uploadMonth} roster for ${updatedEmployees.length} employees!`
+    );
+  };
+
+  // Tab 3: Manual Roster Update & Emergency Swap state
+  const [swapSearch, setSwapSearch] = useState('');
+  const [swapEmpId, setSwapEmpId] = useState(scopedEmployees[0]?.empId || '');
+  const [swapDate, setSwapDate] = useState(bdToday);
+  const [swapShiftCode, setSwapShiftCode] = useState<RosterCode>('B');
+  const [replacementEmpId, setReplacementEmpId] = useState('');
+  const [swapReason, setSwapReason] = useState('');
+  const [swapSuccess, setSwapSuccess] = useState<string | null>(null);
+
+  const swapEmployeeCandidates = useMemo(() => {
+    const q = swapSearch.trim().toLowerCase();
+    if (!q) return scopedEmployees.slice(0, 80);
+    return scopedEmployees
+      .filter(e => `${e.empId} ${e.deviceCode || ''} ${e.nameEn} ${e.nameBn}`.toLowerCase().includes(q))
+      .slice(0, 80);
+  }, [scopedEmployees, swapSearch]);
+
+  const handleSaveManualSwap = (e: React.FormEvent) => {
+    e.preventDefault();
+    const primary = scopedEmployees.find(emp => emp.empId === swapEmpId);
+    if (!primary) return;
+
+    const toUpdate: Employee[] = [];
+    const primaryRoster = { ...(primary.schedule?.dailyRoster || {}), [swapDate]: swapShiftCode };
+    const primaryCustomOffs = new Set(primary.schedule?.weeklyOff?.customDates || []);
+    if (swapShiftCode === 'D/O') primaryCustomOffs.add(swapDate);
+    else primaryCustomOffs.delete(swapDate);
+
+    const primaryNotes = {
+      ...(primary.schedule?.rosterSwapNotes || {}),
+      [swapDate]: `${swapShiftCode}${swapReason ? ` (${swapReason})` : ''}`,
+    };
+
+    toUpdate.push({
+      ...primary,
+      schedule: {
+        ...primary.schedule,
+        weeklyOff: { ...primary.schedule.weeklyOff, customDates: Array.from(primaryCustomOffs).sort() },
+        dailyRoster: primaryRoster,
+        rosterSwapNotes: primaryNotes,
+        weeklyOffUpdatedBy: currentEmpId || currentRole,
+      },
+    });
+
+    // If replacement employee selected, assign original shift or active duty to replacement
+    if (replacementEmpId && replacementEmpId !== primary.empId) {
+      const repl = scopedEmployees.find(emp => emp.empId === replacementEmpId);
+      if (repl) {
+        const origShift = primary.schedule?.dailyRoster?.[swapDate] || 'B';
+        const assignedToRepl: RosterCode = origShift === 'D/O' ? swapShiftCode : origShift;
+        const replRoster = { ...(repl.schedule?.dailyRoster || {}), [swapDate]: assignedToRepl };
+        const replNotes = {
+          ...(repl.schedule?.rosterSwapNotes || {}),
+          [swapDate]: `Replacement for #${primary.empId} (${assignedToRepl})`,
+        };
+        toUpdate.push({
+          ...repl,
+          schedule: {
+            ...repl.schedule,
+            dailyRoster: replRoster,
+            rosterSwapNotes: replNotes,
+            weeklyOffUpdatedBy: currentEmpId || currentRole,
+          },
+        });
+      }
+    }
+
+    if (onBulkUpdateEmployees) {
+      onBulkUpdateEmployees(toUpdate);
+    } else if (onUpdateEmployeeSchedule) {
+      toUpdate.forEach(u => onUpdateEmployeeSchedule(u));
+    }
+
+    setSwapSuccess(
+      locale === 'bn'
+        ? `${swapDate} তারিখে #${primary.empId} (${primary.nameEn}) এর রোস্টার "${swapShiftCode}" আপডেট হয়েছে।`
+        : `Updated ${swapDate} roster for #${primary.empId} (${primary.nameEn}) to "${swapShiftCode}".`
+    );
+    setSwapReason('');
+  };
+
+  if (isEmployeeOnly) {
+    return (
+      <div className="bg-white rounded-2xl border border-[#EDE4DC] p-10 text-center space-y-2">
+        <ShieldAlert className="w-10 h-10 text-[#EC1C24] mx-auto" />
+        <h3 className="text-base font-bold text-[#2A1A1B]">
+          {locale === 'bn' ? 'রোস্টার অ্যাক্সেস সীমাবদ্ধ' : 'Roster Access Restricted'}
+        </h3>
+        <p className="text-xs text-[#8C7B7C]">
+          {locale === 'bn'
+            ? 'শুধুমাত্র অ্যাডমিন, সুপার অ্যাডমিন এবং এইচওডি (নিজ সেকশন) রোস্টার দেখতে ও পরিবর্তন করতে পারবেন।'
+            : 'Only Admin, Super Admin, and HOD (own section) can view and manage Duty Rosters.'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
+      {/* Scope Banner & Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDE4DC] pb-4">
-        <div className="inline-flex p-1 bg-white border border-[#EDE4DC] rounded-2xl shadow-sm text-xs font-bold">
-          <button
-            onClick={() => setTab('shifts')}
-            className={`px-4 py-2 rounded-xl transition ${
-              tab === 'shifts'
-                ? 'bg-[#EC1C24] text-white shadow-sm'
-                : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-            }`}
-          >
-            {locale === 'bn' ? 'শিফট মাস্টার (Shifts)' : 'Shifts Master'}
-          </button>
-
+        <div className="inline-flex flex-wrap p-1 bg-white border border-[#EDE4DC] rounded-2xl shadow-sm text-xs font-bold gap-1">
           <button
             onClick={() => setTab('weeklyOff')}
-            className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 ${
-              tab === 'weeklyOff'
-                ? 'bg-[#EC1C24] text-white shadow-sm'
-                : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+            className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+              tab === 'weeklyOff' ? 'bg-[#EC1C24] text-white shadow-sm' : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
             }`}
           >
-            <Lock className="w-3.5 h-3.5 text-amber-500" />
-            <span>{locale === 'bn' ? 'সাপ্তাহিক ছুটি কন্ট্রোল (HR Mgr)' : 'Weekly-Off Control'}</span>
+            <Search className="w-3.5 h-3.5" />
+            <span>{locale === 'bn' ? 'সাপ্তাহিক ছুটি ও আইডি সার্চ' : 'Weekly-Off & ID Search'}</span>
           </button>
 
+          {canUploadRoster && (
+            <button
+              onClick={() => setTab('rosterUpload')}
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                tab === 'rosterUpload'
+                  ? 'bg-[#15803D] text-white shadow-sm'
+                  : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'রোস্টার আপলোড (Excel/CSV)' : 'Roster Upload'}</span>
+            </button>
+          )}
+
+          {canManualUpdateRoster && (
+            <button
+              onClick={() => setTab('manualSwap')}
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+                tab === 'manualSwap'
+                  ? 'bg-[#0D0D0D] text-white shadow-sm'
+                  : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+              }`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'ম্যানুয়াল আপডেট ও বদলি' : 'Manual Update / Swap'}</span>
+            </button>
+          )}
+
           <button
-            onClick={() => setTab('holidays')}
-            className={`px-4 py-2 rounded-xl transition ${
-              tab === 'holidays'
+            onClick={() => setTab('shiftsHolidays')}
+            className={`px-4 py-2 rounded-xl transition cursor-pointer ${
+              tab === 'shiftsHolidays'
                 ? 'bg-[#EC1C24] text-white shadow-sm'
                 : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
             }`}
           >
-            {locale === 'bn' ? 'সরকারি ও প্রাতিষ্ঠানিক ছুটি (২০২৬)' : 'Holiday Calendar 2026'}
+            {locale === 'bn' ? 'শিফট ও ছুটি (২০২৬)' : 'Shifts & Holidays'}
           </button>
+        </div>
+
+        <div className="px-3 py-1.5 rounded-xl bg-[#FAF6F2] border border-[#EDE4DC] text-[11px] font-bold text-[#2A1A1B] flex items-center gap-1.5">
+          <Lock className="w-3.5 h-3.5 text-[#EC1C24]" />
+          <span>
+            {isAdmin
+              ? locale === 'bn'
+                ? `অ্যাডমিন ভিউ: সকল সেকশন (${scopedEmployees.length} জন)`
+                : `Admin View: All Sections (${scopedEmployees.length})`
+              : locale === 'bn'
+              ? `এইচওডি ভিউ: নিজ সেকশন (${scopedEmployees.length} জন)`
+              : `HOD View: Own Section Only (${scopedEmployees.length})`}
+          </span>
         </div>
       </div>
 
-      {/* TAB 1: SHIFTS MASTER */}
-      {tab === 'shifts' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {shifts.map(s => (
-            <div
-              key={s.shiftId}
-              className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-3 relative overflow-hidden"
-            >
-              <div
-                className="absolute top-0 left-0 w-2 h-full"
-                style={{ backgroundColor: s.color }}
-              />
-
-              <div className="pl-2">
-                <span className="text-[10px] uppercase font-bold text-[#8C7B7C] block">
-                  {s.shiftId}
-                </span>
-                <h4 className="text-base font-bold text-[#2A1A1B]">
-                  {locale === 'bn' ? s.nameBn : s.name}
-                </h4>
-                <div className="text-xl font-black text-[#EC1C24] mt-1">
-                  {s.start} – {s.end}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-[11px] pt-3 border-t border-[#EDE4DC] pl-2 text-[#8C7B7C]">
-                <div>
-                  Grace Period: <strong className="text-[#2A1A1B]">{s.graceMinutes} min</strong>
-                </div>
-                <div>
-                  Break: <strong className="text-[#2A1A1B]">{s.breakMinutes} min</strong>
-                </div>
-                <div>
-                  Work Hours: <strong className="text-[#2A1A1B]">{s.workMinutes / 60} hrs</strong>
-                </div>
-                <div>
-                  Midnight: <strong className="text-[#2A1A1B]">{s.crossesMidnight ? 'Yes (Night)' : 'No'}</strong>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* TAB 2: WEEKLY OFF CONTROL (HR MANAGER ONLY per SHIFT-3) */}
+      {/* TAB 1: WEEKLY OFF CONTROL WITH ID + SECTION SEARCH */}
       {tab === 'weeklyOff' && (
         <div className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-[#2A1A1B]">
-                  {locale === 'bn'
-                    ? 'কর্মীভিত্তিক সাপ্তাহিক ছুটি ব্যবস্থাপনা'
-                    : 'Per-Employee Weekly Off Assignment'}
-                </h3>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FDE8E9] text-[#EC1C24]">
-                  HR Manager Role Gate
-                </span>
-              </div>
-              <p className="text-xs text-[#8C7B7C] mt-0.5">
+              <h3 className="text-base font-bold text-[#2A1A1B]">
                 {locale === 'bn'
-                  ? 'কারখানায় সবার একই দিনে ছুটি নয়; শুধুমাত্র এইচআর ম্যানেজার পরিবর্তন করতে পারবেন।'
-                  : 'Staggered weekly-offs across production lines; editable strictly by HR Manager.'}
+                  ? 'আইডি ও সেকশন অনুযায়ী সাপ্তাহিক ছুটি (Day-Off) কন্ট্রোল'
+                  : 'ID & Section-Based Weekly-Off Control'}
+              </h3>
+              <p className="text-xs text-[#8C7B7C]">
+                {locale === 'bn'
+                  ? 'স্ক্রোল না করে সরাসরি Employee ID এবং সেকশন দিয়ে কর্মী খুঁজে ডে-অফ পরিবর্তন করুন।'
+                  : 'Search directly by Employee ID and Section to update weekly-off without scrolling.'}
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder={locale === 'bn' ? 'আইডি বা নাম লিখুন (যেমন: 4517)...' : 'Search Emp ID or Name...'}
+                  className="pl-8 pr-3 py-2 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl text-xs font-bold text-[#2A1A1B] w-56 focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
+                />
+              </div>
+
+              {isAdmin && (
+                <select
+                  value={sectionFilter}
+                  onChange={e => setSectionFilter(e.target.value)}
+                  className="px-3 py-2 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl text-xs font-bold text-[#2A1A1B]"
+                >
+                  <option value="all">{locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}</option>
+                  {CHARU_FACTORY_SECTIONS.map(s => (
+                    <option key={s.id} value={s.nameEn}>
+                      {s.nameEn}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
-          <div className="overflow-x-auto border border-[#EDE4DC] rounded-xl text-xs">
+          <div className="overflow-x-auto border border-[#EDE4DC] rounded-xl text-xs max-h-[60vh] overflow-y-auto">
             <table className="w-full text-left">
-              <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC]">
+              <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC] sticky top-0">
                 <tr>
-                  <th className="p-3">{locale === 'bn' ? 'কর্মী' : 'Employee'}</th>
-                  <th className="p-3">{locale === 'bn' ? 'বিভাগ' : 'Department'}</th>
-                  <th className="p-3">{locale === 'bn' ? 'বর্তমান সাপ্তাহিক ছুটি' : 'Current Weekly Off'}</th>
-                  <th className="p-3 text-right">{locale === 'bn' ? 'ছুটির দিন পরিবর্তন' : 'Assign Day'}</th>
+                  <th className="p-3">{locale === 'bn' ? 'কর্মী ও আইডি' : 'Employee & ID'}</th>
+                  <th className="p-3">{locale === 'bn' ? 'সেকশন / বিভাগ' : 'Section'}</th>
+                  <th className="p-3">{locale === 'bn' ? 'আজকের রোস্টার' : 'Today Roster'}</th>
+                  <th className="p-3">{locale === 'bn' ? 'সাপ্তাহিক ছুটি' : 'Weekly Off'}</th>
+                  <th className="p-3 text-right">{locale === 'bn' ? 'পরিবর্তন' : 'Assign Day'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDE4DC]">
-                {employees.map(emp => {
-                  const currentDay = emp.schedule.weeklyOff.weekday;
+                {filteredWeeklyEmployees.slice(0, 150).map(emp => {
+                  const currentDay = emp.schedule?.weeklyOff?.weekday ?? 5;
                   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                  const todayCode = emp.schedule?.dailyRoster?.[bdToday];
 
                   return (
                     <tr key={emp.empId} className="hover:bg-[#FBF6F2]/50">
                       <td className="p-3 font-semibold text-[#2A1A1B]">
-                        <div>{locale === 'bn' ? emp.nameBn : emp.nameEn}</div>
-                        <div className="text-[10px] text-[#8C7B7C]">#{emp.empId}</div>
+                        <div>{locale === 'bn' ? emp.nameBn || emp.nameEn : emp.nameEn}</div>
+                        <div className="text-[10px] text-[#8C7B7C] font-mono">
+                          ID: #{emp.empId} {emp.deviceCode ? `· PIN: ${emp.deviceCode}` : ''}
+                        </div>
                       </td>
-                      <td className="p-3 text-[#8C7B7C]">{emp.employment.deptName}</td>
-                      <td className="p-3 font-bold text-[#EC1C24]">
-                        {dayNames[currentDay]} ({currentDay === 5 ? 'কারখানা ডিফল্ট' : 'কাস্টম'})
+                      <td className="p-3 text-[#78686A]">
+                        {emp.employment?.sectionName || emp.employment?.deptName || '-'}
+                      </td>
+                      <td className="p-3">
+                        {todayCode ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800">
+                            {todayCode}
+                          </span>
+                        ) : (
+                          <span className="text-[#8C7B7C]">-</span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <span className="px-2.5 py-1 rounded-full bg-gray-100 text-[#2A1A1B] font-bold">
+                          {dayNames[currentDay]}
+                        </span>
                       </td>
                       <td className="p-3 text-right">
-                        <select
-                          disabled={!isHRManager}
-                          value={currentDay}
-                          onChange={e => onUpdateWeeklyOff(emp.empId, Number(e.target.value))}
-                          className="px-2.5 py-1 bg-white border border-[#EDE4DC] rounded-lg text-xs font-semibold focus:outline-none disabled:bg-gray-100"
-                        >
-                          <option value={5}>Friday (শুক্রবার)</option>
-                          <option value={4}>Thursday (বৃহস্পতিবার)</option>
-                          <option value={6}>Saturday (শনিবার)</option>
-                          <option value={0}>Sunday (রবিবার)</option>
-                        </select>
+                        <div className="inline-flex items-center gap-2">
+                          <select
+                            value={currentDay}
+                            onChange={e => onUpdateWeeklyOff(emp.empId, Number(e.target.value))}
+                            className="bg-[#FBF6F2] border border-[#EDE4DC] rounded-lg px-2 py-1 font-bold text-[#2A1A1B]"
+                          >
+                            {dayNames.map((d, idx) => (
+                              <option key={d} value={idx}>
+                                {d}
+                              </option>
+                            ))}
+                          </select>
+                          {canManualUpdateRoster && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSwapEmpId(emp.empId);
+                                setTab('manualSwap');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#0D0D0D] text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              {locale === 'bn' ? 'বদলি' : 'Swap'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -181,28 +642,342 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
               </tbody>
             </table>
           </div>
+          {filteredWeeklyEmployees.length > 150 && (
+            <p className="text-[11px] text-[#8C7B7C] font-semibold">
+              {locale === 'bn'
+                ? `প্রথম ১৫০ জন দেখানো হচ্ছে (মোট ${filteredWeeklyEmployees.length} জন)। নির্দিষ্ট কর্মী পেতে আইডি বা সেকশন দিয়ে সার্চ করুন।`
+                : `Showing first 150 of ${filteredWeeklyEmployees.length}. Search by ID or Section to narrow down.`}
+            </p>
+          )}
         </div>
       )}
 
-      {/* TAB 3: HOLIDAY CALENDAR */}
-      {tab === 'holidays' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {holidays.map(h => (
-            <div
-              key={h.id}
-              className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-2"
-            >
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#E0F4F8] text-[#0E7490]">
-                {formatLocalizedDate(h.date, locale)}
-              </span>
-              <h4 className="text-base font-bold text-[#2A1A1B]">
-                {locale === 'bn' ? h.nameBn : h.nameEn}
-              </h4>
-              <p className="text-xs text-[#8C7B7C]">
-                {locale === 'bn' ? 'সার্বজনীন সরকারি ছুটি · বেতনভুক্ত' : 'Mandatory Paid Public Holiday'}
+      {/* TAB 2: MONTHLY ROSTER UPLOAD (CSV / EXCEL) */}
+      {tab === 'rosterUpload' && canUploadRoster && (
+        <div className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#EDE4DC] pb-4">
+            <div>
+              <h3 className="text-base font-extrabold text-[#2A1A1B] flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-[#15803D]" />
+                <span>
+                  {locale === 'bn'
+                    ? 'মাসিক ডিউটি রোস্টার আপলোড (Excel / CSV)'
+                    : 'Monthly Duty Roster Upload (Excel / CSV)'}
+                </span>
+              </h3>
+              <p className="text-xs text-[#8C7B7C] mt-0.5">
+                {locale === 'bn'
+                  ? 'শিফট কোড: A = এ শিফট, B = বি শিফট, N = নাইট শিফট, G = জেনারেল, D/O = সাপ্তাহিক ছুটি (ID বা নাম অনুযায়ী অটো আপডেট হবে)'
+                  : 'Codes: A = Shift A, B = Shift B, N = Night Shift, G = General Shift, D/O = Weekly Off'}
               </p>
             </div>
-          ))}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadSampleTemplate}
+                className="px-3.5 py-2 rounded-xl bg-[#FAF6F2] hover:bg-[#F2ECE6] border border-[#EDE4DC] text-xs font-bold text-[#2A1A1B] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{locale === 'bn' ? 'স্যাম্পল টেমপ্লেট (.xlsx)' : 'Sample Template (.xlsx)'}</span>
+              </button>
+              <input
+                ref={uploadInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleRosterFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => uploadInputRef.current?.click()}
+                className="px-4 py-2 rounded-xl bg-[#0D0D0D] hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-amber-400" />
+                <span>{uploadFileName || (locale === 'bn' ? 'রোস্টার ফাইল আপলোড' : 'Upload Roster File')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Step 1: Target Month & Section Selection + Confirmation */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#FAF6F2] p-4 rounded-2xl border border-[#EDE4DC] text-xs">
+            <div>
+              <label className="block font-bold text-[#2A1A1B] mb-1">
+                {locale === 'bn' ? '১. কোন মাসের রোস্টার?' : '1. Target Month'}
+              </label>
+              <input
+                type="month"
+                value={uploadMonth}
+                onChange={e => e.target.value && setUploadMonth(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-[#EDE4DC] rounded-xl font-bold text-[#2A1A1B]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-[#2A1A1B] mb-1">
+                {locale === 'bn' ? '২. সেকশন / বিভাগ' : '2. Target Section'}
+              </label>
+              <select
+                value={uploadSection}
+                disabled={isHod}
+                onChange={e => setUploadSection(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-[#EDE4DC] rounded-xl font-bold text-[#2A1A1B] disabled:bg-gray-100"
+              >
+                {CHARU_FACTORY_SECTIONS.map(s => (
+                  <option key={s.id} value={s.nameEn}>
+                    {s.nameEn} ({s.nameBn})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col justify-end">
+              <label className="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-[#EDE4DC] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={uploadConfirmed}
+                  onChange={e => setUploadConfirmed(e.target.checked)}
+                />
+                <span className="font-bold text-[#2A1A1B]">
+                  {locale === 'bn'
+                    ? `নিশ্চিত করছি: ${uploadMonth} (${uploadSection})`
+                    : `Confirm: ${uploadMonth} (${uploadSection})`}
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {uploadStatusMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-2xl text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>{uploadStatusMsg}</span>
+            </div>
+          )}
+
+          {parsedRoster.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[#2A1A1B]">
+                  {locale === 'bn'
+                    ? `মোট ${parsedRoster.length} সারি · ম্যাচ হয়েছে: ${
+                        parsedRoster.filter(r => r.matchedEmp).length
+                      } জন`
+                    : `Parsed ${parsedRoster.length} rows · Matched: ${
+                        parsedRoster.filter(r => r.matchedEmp).length
+                      }`}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleConfirmApplyRoster}
+                  className="px-4 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-extrabold cursor-pointer shadow-sm"
+                >
+                  {locale === 'bn' ? '✓ কনফার্ম ও অটো-আপডেট করুন' : '✓ Confirm & Auto-Update Roster'}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto border border-[#EDE4DC] rounded-xl max-h-80 overflow-y-auto text-xs">
+                <table className="w-full text-left">
+                  <thead className="bg-[#FBF6F2] text-[#8C7B7C] font-bold border-b border-[#EDE4DC] sticky top-0">
+                    <tr>
+                      <th className="p-2.5">SL</th>
+                      <th className="p-2.5">ID / Match</th>
+                      <th className="p-2.5">Name</th>
+                      <th className="p-2.5">Designation</th>
+                      <th className="p-2.5 text-center">G</th>
+                      <th className="p-2.5 text-center">A</th>
+                      <th className="p-2.5 text-center">B</th>
+                      <th className="p-2.5 text-center">N</th>
+                      <th className="p-2.5 text-center">D/O</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDE4DC]">
+                    {parsedRoster.map((r, idx) => (
+                      <tr key={idx} className={r.matchedEmp ? 'bg-white' : 'bg-red-50/40'}>
+                        <td className="p-2.5">{r.slNo}</td>
+                        <td className="p-2.5 font-mono font-bold">
+                          {r.matchedEmp ? (
+                            <span className="text-emerald-700">#{r.matchedEmp.empId} ✓</span>
+                          ) : (
+                            <span className="text-red-600">{r.excelId || 'Unmatched'}</span>
+                          )}
+                        </td>
+                        <td className="p-2.5 font-bold">{r.name}</td>
+                        <td className="p-2.5 text-[#78686A]">{r.designation}</td>
+                        <td className="p-2.5 text-center font-bold">{r.counts.G}</td>
+                        <td className="p-2.5 text-center font-bold text-sky-700">{r.counts.A}</td>
+                        <td className="p-2.5 text-center font-bold text-amber-700">{r.counts.B}</td>
+                        <td className="p-2.5 text-center font-bold text-purple-700">{r.counts.N}</td>
+                        <td className="p-2.5 text-center font-bold text-[#EC1C24]">{r.counts['D/O']}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: MANUAL ROSTER UPDATE & EMERGENCY SHIFT SWAP */}
+      {tab === 'manualSwap' && canManualUpdateRoster && (
+        <div className="bg-white rounded-2xl border border-[#EDE4DC] p-6 shadow-sm max-w-2xl space-y-4">
+          <div>
+            <h3 className="text-base font-extrabold text-[#2A1A1B]">
+              {locale === 'bn'
+                ? 'ম্যানুয়াল রোস্টার আপডেট ও জরুরি শিফট বদলি (Shift Swap)'
+                : 'Manual Roster Update & Emergency Shift Swap'}
+            </h3>
+            <p className="text-xs text-[#8C7B7C] mt-0.5">
+              {locale === 'bn'
+                ? 'কেউ অসুস্থ হলে বা জরুরি প্রয়োজনে নির্দিষ্ট তারিখের শিফট পরিবর্তন করুন এবং চাইলে বদলি কর্মী নির্ধারণ করুন।'
+                : 'Override a specific date shift (G/A/B/N/D-O) or assign a replacement employee.'}
+            </p>
+          </div>
+
+          {swapSuccess && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-xl text-xs font-bold">
+              {swapSuccess}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveManualSwap} className="space-y-4 text-xs">
+            <div>
+              <label className="block font-bold text-[#2A1A1B] mb-1">
+                {locale === 'bn' ? 'কর্মী খুঁজুন (আইডি বা নাম)' : 'Find Employee (ID or Name)'}
+              </label>
+              <input
+                type="text"
+                value={swapSearch}
+                onChange={e => setSwapSearch(e.target.value)}
+                placeholder={locale === 'bn' ? 'আইডি বা নাম লিখে ফিল্টার করুন...' : 'Type ID or name...'}
+                className="w-full p-2.5 mb-2 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+              />
+              <select
+                value={swapEmpId}
+                onChange={e => setSwapEmpId(e.target.value)}
+                className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+              >
+                {swapEmployeeCandidates.map(e => (
+                  <option key={e.empId} value={e.empId}>
+                    #{e.empId} — {e.nameEn} ({e.employment?.sectionName || e.employment?.deptName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">
+                  {locale === 'bn' ? 'তারিখ' : 'Date'}
+                </label>
+                <input
+                  type="date"
+                  value={swapDate}
+                  onChange={e => setSwapDate(e.target.value)}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">
+                  {locale === 'bn' ? 'নতুন শিফট / ছুটি' : 'New Shift / Off'}
+                </label>
+                <select
+                  value={swapShiftCode}
+                  onChange={e => setSwapShiftCode(e.target.value as RosterCode)}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                >
+                  <option value="G">G — General Shift (08:00 - 17:00)</option>
+                  <option value="A">A — Shift A (Morning)</option>
+                  <option value="B">B — Shift B (Evening)</option>
+                  <option value="N">N — Night Shift</option>
+                  <option value="D/O">D/O — Day Off (সাপ্তাহিক ছুটি)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-bold text-[#2A1A1B] mb-1">
+                {locale === 'bn'
+                  ? 'বদলি কর্মী (ঐচ্ছিক — অসুস্থ কর্মীর জায়গায় কে ডিউটি করবে)'
+                  : 'Replacement Employee (Optional Swap)'}
+              </label>
+              <select
+                value={replacementEmpId}
+                onChange={e => setReplacementEmpId(e.target.value)}
+                className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+              >
+                <option value="">{locale === 'bn' ? '-- কোনো বদলি কর্মী নয় --' : '-- None --'}</option>
+                {swapEmployeeCandidates
+                  .filter(e => e.empId !== swapEmpId)
+                  .map(e => (
+                    <option key={e.empId} value={e.empId}>
+                      #{e.empId} — {e.nameEn} ({e.employment?.sectionName || e.employment?.deptName})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-bold text-[#2A1A1B] mb-1">
+                {locale === 'bn' ? 'কারণ (যেমন: অসুস্থতা / জরুরি)' : 'Reason (e.g. Sick / Emergency)'}
+              </label>
+              <input
+                type="text"
+                value={swapReason}
+                onChange={e => setSwapReason(e.target.value)}
+                placeholder={locale === 'bn' ? 'পরিবর্তনের কারণ লিখুন...' : 'Reason for manual update...'}
+                className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 bg-[#EC1C24] hover:bg-[#C4141B] text-white rounded-xl font-extrabold cursor-pointer shadow-md"
+            >
+              {locale === 'bn' ? 'ম্যানুয়াল রোস্টার সংরক্ষণ করুন' : 'Save Manual Roster Update'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 4: SHIFTS MASTER & 2026 HOLIDAYS */}
+      {tab === 'shiftsHolidays' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {shifts.map(s => (
+              <div
+                key={s.shiftId}
+                className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-3 relative overflow-hidden"
+              >
+                <div className="absolute top-0 left-0 w-2 h-full" style={{ backgroundColor: s.color }} />
+                <div className="pl-2">
+                  <span className="text-[10px] uppercase font-bold text-[#8C7B7C] block">{s.shiftId}</span>
+                  <h4 className="text-base font-bold text-[#2A1A1B]">{locale === 'bn' ? s.nameBn : s.name}</h4>
+                  <div className="text-xl font-black text-[#EC1C24] mt-1">
+                    {s.start} – {s.end}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {holidays.map(h => (
+              <div
+                key={h.id}
+                className="bg-white rounded-2xl border border-[#EDE4DC] p-4 shadow-sm space-y-2 border-l-4 border-l-[#EC1C24]"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#EC1C24]">{formatLocalizedDate(h.date, locale)}</span>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FBF6F2] text-[#8C7B7C] uppercase">
+                    {h.type}
+                  </span>
+                </div>
+                <h4 className="text-sm font-bold text-[#2A1A1B]">{locale === 'bn' ? h.nameBn : h.nameEn}</h4>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

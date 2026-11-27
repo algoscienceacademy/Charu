@@ -1506,13 +1506,18 @@ export default function App() {
               />
             )}
 
-            {activeNav === 'schedules' && (
+            {activeNav === 'schedules' && canAccess('manage_shifts_roster') && (
               <ShiftsAndRoster
                 shifts={shifts}
                 holidays={holidays}
                 employees={employees}
                 currentRole={currentUser.role}
+                currentEmpId={currentUser.empId}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
                 locale={locale}
+                canUploadRoster={canAccess('upload_section_roster')}
+                canManualUpdateRoster={canAccess('manual_update_roster')}
                 onUpdateWeeklyOff={(empId, weekday) => {
                   setEmployees(prev =>
                     prev.map(e => {
@@ -1531,6 +1536,20 @@ export default function App() {
                     })
                   );
                   alert(locale === 'bn' ? 'সাপ্তাহিক ছুটি সফলভাবে পরিবর্তন করা হয়েছে।' : 'Weekly off updated.');
+                }}
+                onUpdateEmployeeSchedule={updatedEmp => {
+                  setEmployees(prev => prev.map(e => (e.empId === updatedEmp.empId ? updatedEmp : e)));
+                  upsertEmployee(updatedEmp).catch(console.error);
+                }}
+                onBulkUpdateEmployees={updatedList => {
+                  setEmployees(prev => {
+                    const map = new Map(prev.map(e => [e.empId, e]));
+                    for (const u of updatedList) {
+                      map.set(u.empId, u);
+                    }
+                    return Array.from(map.values());
+                  });
+                  upsertEmployeesBatch(updatedList).catch(console.error);
                 }}
               />
             )}
