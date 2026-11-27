@@ -164,8 +164,9 @@ function mapLeaveCode(raw?: string | null): DayCode {
   return 'CL';
 }
 
-function getSalaryType(emp: Employee): 'monthly' | 'daily' {
-  return emp.privateInfo?.salary?.salaryType === 'daily' ? 'daily' : 'monthly';
+function getSalaryType(emp: Employee): 'HO' | 'Cash' {
+  const raw = emp.privateInfo?.salary?.salaryType;
+  return raw === 'Cash' || raw === 'daily' ? 'Cash' : 'HO';
 }
 
 export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = ({
@@ -191,7 +192,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [designationFilter, setDesignationFilter] = useState<string>('all');
   const [districtFilter, setDistrictFilter] = useState<string>('all');
-  const [salaryTypeFilter, setSalaryTypeFilter] = useState<'all' | 'monthly' | 'daily'>('all');
+  const [salaryTypeFilter, setSalaryTypeFilter] = useState<'all' | 'HO' | 'Cash'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'withAbsent' | 'withLeave' | 'withLate'>('all');
 
   // Customizable Columns state
@@ -294,7 +295,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
       const weeklyOffDay = emp.schedule?.weeklyOff?.weekday ?? 5;
       const customOffs = new Set(emp.schedule?.weeklyOff?.customDates || []);
       const sType = getSalaryType(emp);
-      const salaryTypeLabel = sType === 'daily' ? 'Daily / Piece' : 'Monthly';
+      const salaryTypeLabel = sType === 'Cash' ? 'Cash' : 'HO (Bank)';
 
       const days: Record<string, ComputedDayCell> = {};
       let presentDays = 0;
@@ -442,7 +443,11 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     const q = searchQuery.trim().toLowerCase();
     return allComputedRows
       .filter(row => {
-        if (activeSheet !== 'ALL' && row.sectionLabel.toLowerCase() !== activeSheet.toLowerCase()) {
+        if (activeSheet === 'HO_BANK') {
+          if (getSalaryType(row.emp) !== 'HO') return false;
+        } else if (activeSheet === 'CASH_PAY') {
+          if (getSalaryType(row.emp) !== 'Cash') return false;
+        } else if (activeSheet !== 'ALL' && row.sectionLabel.toLowerCase() !== activeSheet.toLowerCase()) {
           return false;
         }
         if (
@@ -706,9 +711,35 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
     return ws;
   };
 
+  const hoBankCount = useMemo(
+    () => allComputedRows.filter(r => getSalaryType(r.emp) === 'HO').length,
+    [allComputedRows]
+  );
+  const cashPayCount = useMemo(
+    () => allComputedRows.filter(r => getSalaryType(r.emp) === 'Cash').length,
+    [allComputedRows]
+  );
+
+  const handleExportHoBankSheet = () => {
+    const hoRows = allComputedRows
+      .filter(r => getSalaryType(r.emp) === 'HO')
+      .map((r, i) => ({ ...r, slNo: i + 1 }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet(hoRows, 'HO (Bank)'), 'HO');
+    XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(hoRows), 'HO Onboarding Profiles');
+    XLSX.writeFile(wb, `HO_Bank_Attendance_${fromDate}_to_${toDate}.xlsx`);
+  };
+
   const handleExportCurrent = () => {
     const wb = XLSX.utils.book_new();
-    const sheetName = activeSheet === 'ALL' ? 'Filtered Attendance' : activeSheet.slice(0, 31);
+    const sheetName =
+      activeSheet === 'ALL'
+        ? 'Filtered Attendance'
+        : activeSheet === 'HO_BANK'
+        ? 'HO'
+        : activeSheet === 'CASH_PAY'
+        ? 'Cash'
+        : activeSheet.slice(0, 31);
     XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet(filteredRows, sheetName), sheetName);
     XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(filteredRows), 'Onboarding Profiles');
     XLSX.writeFile(wb, `Attendance_${fromDate}_to_${toDate}_${sheetName.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`);
@@ -716,6 +747,15 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
 
   const handleExportMultiSheet = () => {
     const wb = XLSX.utils.book_new();
+    const hoRows = filteredRows.filter(r => getSalaryType(r.emp) === 'HO');
+    const cashRows = filteredRows.filter(r => getSalaryType(r.emp) === 'Cash');
+    if (hoRows.length > 0) {
+      XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet(hoRows, 'HO (Bank)'), 'HO');
+    }
+    if (cashRows.length > 0) {
+      XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet(cashRows, 'Cash'), 'Cash');
+    }
+
     const grouped = new Map<string, ComputedEmployeeRow[]>();
     for (const row of filteredRows) {
       const list = grouped.get(row.sectionLabel) || [];
@@ -725,26 +765,22 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
 
     const orderedKeys: string[] = [];
     for (const sec of CHARU_FACTORY_SECTIONS) {
-      if (grouped.has(sec.nameEn)) orderedKeys.push(sec.nameEn);
+      if (sec.nameEn !== 'HO' && grouped.has(sec.nameEn)) orderedKeys.push(sec.nameEn);
     }
     for (const key of grouped.keys()) {
-      if (!orderedKeys.includes(key)) orderedKeys.push(key);
+      if (key !== 'HO' && !orderedKeys.includes(key)) orderedKeys.push(key);
     }
 
-    if (orderedKeys.length === 0) {
-      XLSX.utils.book_append_sheet(wb, buildAttendanceWorksheet([], 'Empty'), 'Attendance');
-    } else {
-      for (const secKey of orderedKeys) {
-        const safeName = secKey.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Section';
-        XLSX.utils.book_append_sheet(
-          wb,
-          buildAttendanceWorksheet(grouped.get(secKey) || [], secKey),
-          safeName
-        );
-      }
+    for (const secKey of orderedKeys) {
+      const safeName = secKey.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Section';
+      XLSX.utils.book_append_sheet(
+        wb,
+        buildAttendanceWorksheet(grouped.get(secKey) || [], secKey),
+        safeName
+      );
     }
     XLSX.utils.book_append_sheet(wb, buildProfilesWorksheet(filteredRows), 'Onboarding Profiles');
-    XLSX.writeFile(wb, `Charu_Attendance_${fromDate}_to_${toDate}_All_Sections.xlsx`);
+    XLSX.writeFile(wb, `Charu_Attendance_${fromDate}_to_${toDate}_All_Sheets.xlsx`);
   };
 
   const getCellStyle = (code: DayCode, isLate?: boolean) => {
@@ -798,6 +834,14 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
 
         {/* Export Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportHoBankSheet}
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-black rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition shadow-sm cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{locale === 'bn' ? `HO (Bank) শীট (${hoBankCount})` : `Export HO (Bank) (${hoBankCount})`}</span>
+          </button>
           <button
             type="button"
             onClick={handleExportCurrent}
@@ -1021,15 +1065,15 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
           ))}
         </select>
 
-        {/* Salary Type Filter (2 Salary Types) */}
+        {/* Salary Type Filter (HO Bank vs Cash) */}
         <select
           value={salaryTypeFilter}
           onChange={e => setSalaryTypeFilter(e.target.value as any)}
           className="px-2.5 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24]"
         >
-          <option value="all">{locale === 'bn' ? 'সকল বেতনের ধরন' : 'All Salary Types'}</option>
-          <option value="monthly">{locale === 'bn' ? 'মাসিক বেতন (Monthly)' : 'Monthly Salary'}</option>
-          <option value="daily">{locale === 'bn' ? 'দৈনিক / প্রোডাকশন (Daily)' : 'Daily / Piece-Rate'}</option>
+          <option value="all">{locale === 'bn' ? 'সকল বেতন (HO + Cash)' : 'All Payment (HO + Cash)'}</option>
+          <option value="HO">{locale === 'bn' ? `HO (Bank Account) (${hoBankCount})` : `HO (Bank) (${hoBankCount})`}</option>
+          <option value="Cash">{locale === 'bn' ? `Cash (ক্যাশ বেতন) (${cashPayCount})` : `Cash (${cashPayCount})`}</option>
         </select>
 
         {/* Attendance Status Filter */}
@@ -1062,7 +1106,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         )}
       </div>
 
-      {/* Excel Workbook Sheet Tabs (HO, Admin, Casting, Kiln, etc.) */}
+      {/* Excel Workbook Sheet Tabs (All, HO Bank, Cash, Casting, Kiln, etc.) */}
       <div className="px-4 py-2 bg-[#F2ECE6]/60 border-b border-[#EDE4DC] flex items-center gap-1.5 overflow-x-auto">
         <button
           type="button"
@@ -1074,6 +1118,30 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
           }`}
         >
           {locale === 'bn' ? 'সকল' : 'All'} ({allComputedRows.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSheet('HO_BANK')}
+          className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap border transition cursor-pointer ${
+            activeSheet === 'HO_BANK'
+              ? 'bg-[#0D0D0D] text-amber-400 border-[#0D0D0D] shadow-2xs'
+              : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+          }`}
+        >
+          HO (Bank) ({hoBankCount})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSheet('CASH_PAY')}
+          className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap border transition cursor-pointer ${
+            activeSheet === 'CASH_PAY'
+              ? 'bg-[#EC1C24] text-white border-[#EC1C24] shadow-2xs'
+              : 'bg-red-50 text-[#EC1C24] border-red-200 hover:bg-red-100'
+          }`}
+        >
+          Cash ({cashPayCount})
         </button>
 
         {sheetTabs.map(tab => (
@@ -1238,9 +1306,9 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
                       {col.key === 'salaryType' ? (
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            getSalaryType(row.emp) === 'daily'
-                              ? 'bg-orange-100 text-orange-800'
-                              : 'bg-blue-100 text-blue-800'
+                            getSalaryType(row.emp) === 'Cash'
+                              ? 'bg-red-100 text-[#EC1C24]'
+                              : 'bg-slate-900 text-amber-300'
                           }`}
                         >
                           {row.salaryTypeLabel}
@@ -1373,7 +1441,7 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
                     <span className="text-[#8C7B7C]">Salary:</span>{' '}
                     <strong>
                       ৳ {(profileModalEmp.privateInfo?.salary?.gross || 0).toLocaleString()} (
-                      {getSalaryType(profileModalEmp) === 'daily' ? 'Daily / Piece-Rate' : 'Monthly'})
+                      {getSalaryType(profileModalEmp) === 'Cash' ? 'Cash' : 'HO (Bank Account)'})
                     </strong>
                   </div>
                   <div><span className="text-[#8C7B7C]">Status:</span> <strong className="uppercase">{profileModalEmp.status}</strong></div>

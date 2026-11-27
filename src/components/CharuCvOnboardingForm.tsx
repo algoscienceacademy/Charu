@@ -187,7 +187,7 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
   const [activeLetterFilter, setActiveLetterFilter] = useState<string>('ALL');
 
   const [grossSalary, setGrossSalary] = useState('22000');
-  const [salaryType, setSalaryType] = useState<'monthly' | 'daily'>('monthly');
+  const [salaryType, setSalaryType] = useState<'HO' | 'Cash'>('HO');
   const [joinDate, setJoinDate] = useState(bdToday);
   const [empId, setEmpId] = useState(`EMP-${String(nextSeq).slice(-3) || nextSeq}`);
   const [deviceCode, setDeviceCode] = useState(String(nextSeq));
@@ -366,7 +366,7 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
         salary: {
           gross: Number(grossSalary) || 22000,
           basic: Math.round((Number(grossSalary) || 22000) * 0.6),
-          structureId: salaryType === 'daily' ? 'grade-daily' : 'grade-standard',
+          structureId: salaryType === 'HO' ? 'grade-ho-bank' : 'grade-cash',
           salaryType,
         },
       },
@@ -1267,30 +1267,47 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
                 </div>
 
                 {/* বেতন ঃ */}
-                <div className="flex items-center gap-3">
-                  <label className="w-28 font-black text-slate-900 text-sm">বেতন ঃ</label>
-                  <div className="flex-1 flex flex-col sm:flex-row gap-2">
-                    <div className="flex-1 relative">
+                <div className="flex items-start gap-3">
+                  <label className="w-28 font-black text-slate-900 text-sm pt-2">বেতন ঃ</label>
+                  <div className="flex-1 space-y-2">
+                    <div className="relative">
                       <input
                         type="number"
                         value={grossSalary}
                         onChange={e => setGrossSalary(e.target.value)}
-                        placeholder={salaryType === 'monthly' ? 'মাসিক মোট বেতন' : 'দৈনিক হাজিরা / রেট'}
+                        placeholder="মোট বেতন"
                         className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white font-black text-slate-900 text-sm pl-8 focus:ring-2 focus:ring-slate-900"
                       />
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-black">
                         ৳
                       </span>
                     </div>
-                    <select
-                      value={salaryType}
-                      onChange={e => setSalaryType(e.target.value as 'monthly' | 'daily')}
-                      className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-800 text-xs focus:ring-2 focus:ring-slate-900"
-                      title="বেতনের ধরন (Salary Type)"
-                    >
-                      <option value="monthly">মাসিক বেতন (Monthly)</option>
-                      <option value="daily">দৈনিক / প্রোডাকশন (Daily)</option>
-                    </select>
+
+                    {/* HO (Bank) vs Cash Swipe Toggle */}
+                    <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setSalaryType('HO')}
+                        className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                          salaryType === 'HO'
+                            ? 'bg-[#0D0D0D] text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        HO (Bank Account)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSalaryType('Cash')}
+                        className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                          salaryType === 'Cash'
+                            ? 'bg-[#EC1C24] text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Cash (ক্যাশ বেতন)
+                      </button>
+                    </div>
                   </div>
                 </div>
 

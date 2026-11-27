@@ -95,7 +95,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   const [editSectionSearch, setEditSectionSearch] = useState('Casting');
   const [isEditSectionOpen, setIsEditSectionOpen] = useState(false);
   const [editSalary, setEditSalary] = useState('22000');
-  const [editSalaryType, setEditSalaryType] = useState<'monthly' | 'daily'>('monthly');
+  const [editSalaryType, setEditSalaryType] = useState<'HO' | 'Cash'>('HO');
   const [editDeviceCode, setEditDeviceCode] = useState('');
   const [editStatus, setEditStatus] = useState<EmployeeStatus>('active');
 
@@ -132,7 +132,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     setEditSection(sec);
     setEditSectionSearch(sec);
     setEditSalary(String(emp.privateInfo?.salary?.gross || 22000));
-    setEditSalaryType(emp.privateInfo?.salary?.salaryType || 'monthly');
+    setEditSalaryType(emp.privateInfo?.salary?.salaryType === 'Cash' || emp.privateInfo?.salary?.salaryType === 'daily' ? 'Cash' : 'HO');
     setEditDeviceCode(emp.deviceCode || emp.empId);
     setEditStatus((emp.status as any) || 'active');
     setEditLeaveCL(emp.proRataLeaves?.CL ?? 10);
@@ -225,7 +225,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         salary: {
           gross: Number(editSalary) || 22000,
           basic: Math.round((Number(editSalary) || 22000) * 0.6),
-          structureId: editSalaryType === 'daily' ? 'grade-daily' : 'grade-standard',
+          structureId: editSalaryType === 'HO' ? 'grade-ho-bank' : 'grade-cash',
           salaryType: editSalaryType,
         },
       },
@@ -805,22 +805,34 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-slate-700 block mb-1">বেতন ও ধরন (৳) ঃ</label>
-                    <div className="flex gap-2">
+                    <label className="text-slate-700 block mb-1">বেতন (৳) ও ধরন (HO / Cash) ঃ</label>
+                    <div className="space-y-1.5">
                       <input
                         type="number"
                         value={editSalary}
                         onChange={e => setEditSalary(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 font-black text-slate-900 bg-white"
                       />
-                      <select
-                        value={editSalaryType}
-                        onChange={e => setEditSalaryType(e.target.value as 'monthly' | 'daily')}
-                        className="px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-slate-800 bg-white text-xs"
-                      >
-                        <option value="monthly">মাসিক (Monthly)</option>
-                        <option value="daily">দৈনিক (Daily)</option>
-                      </select>
+                      <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setEditSalaryType('HO')}
+                          className={`flex-1 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+                            editSalaryType === 'HO' ? 'bg-[#0D0D0D] text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          HO (Bank)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditSalaryType('Cash')}
+                          className={`flex-1 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+                            editSalaryType === 'Cash' ? 'bg-[#EC1C24] text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          Cash
+                        </button>
+                      </div>
                     </div>
                   </div>
 
