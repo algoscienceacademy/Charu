@@ -57,7 +57,7 @@ import {
 } from './types';
 
 
-import { supabase } from './lib/supabase';
+import { supabase, subscribeWithPollingFallback } from './lib/supabase';
 import {
   fetchUserProfile,
   fetchEmployees,
@@ -292,34 +292,25 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Supabase Realtime for live operational updates
+  // Subscribe to Supabase Realtime for live operational updates (with HTTPS polling fallback)
   useEffect(() => {
     if (!isAuthenticated) return;
-    const channel = supabase
-      .channel('charu-hcm-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_logs' }, () => {
-        fetchAttendanceLogs().then(setAttendanceLogs);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_adjustments' }, () => {
-        fetchAdjustments().then(setAdjustments);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_requests' }, () => {
-        fetchLeaveRequests().then(setLeaveRequests);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'overtime_records' }, () => {
-        fetchOvertimeRecords().then(setOvertimeRecords);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notices' }, () => {
-        fetchNotices().then(setNotices);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
-        fetchNotifications().then(setNotifications);
-      })
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return subscribeWithPollingFallback(
+      'charu-hcm-realtime',
+      [
+        { table: 'attendance_logs', onChange: () => fetchAttendanceLogs().then(setAttendanceLogs) },
+        { table: 'attendance_adjustments', onChange: () => fetchAdjustments().then(setAdjustments) },
+        { table: 'leave_requests', onChange: () => fetchLeaveRequests().then(setLeaveRequests) },
+        { table: 'overtime_records', onChange: () => fetchOvertimeRecords().then(setOvertimeRecords) },
+        { table: 'notices', onChange: () => fetchNotices().then(setNotices) },
+        { table: 'notifications', onChange: () => fetchNotifications().then(setNotifications) },
+      ],
+      () => {
+        fetchAttendanceLogs().then(setAttendanceLogs).catch(() => {});
+        fetchNotifications().then(setNotifications).catch(() => {});
+      },
+      30000
+    );
   }, [isAuthenticated]);
 
   // Adjustment Modal State

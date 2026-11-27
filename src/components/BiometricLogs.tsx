@@ -44,7 +44,7 @@ import {
   BiometricSyncStatus,
 } from '../data/biometricLogsData';
 import { fetchBiometricLogs } from '../services/supabaseService';
-import { supabase } from '../lib/supabase';
+import { subscribeWithPollingFallback } from '../lib/supabase';
 import { toBanglaDigits } from '../data/translations';
 
 interface BiometricLogsProps {
@@ -132,18 +132,16 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
 
   useEffect(() => {
     loadBiometricsFromSupabase();
-
-    const channel = supabase
-      .channel('biometric_logs_live_sync')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'biometric_logs' }, () => {
-        loadBiometricsFromSupabase();
-      })
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
   }, [employees]);
+
+  useEffect(() => {
+    return subscribeWithPollingFallback(
+      'biometric_logs_live_sync',
+      [{ table: 'biometric_logs', onChange: () => loadBiometricsFromSupabase() }],
+      () => loadBiometricsFromSupabase(),
+      20000
+    );
+  }, []);
 
   const bdToday = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const bd7d = new Date(Date.now() + 6 * 60 * 60 * 1000 - 6 * 86400000).toISOString().slice(0, 10);

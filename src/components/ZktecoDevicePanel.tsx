@@ -29,7 +29,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Locale } from '../types';
-import { supabase } from '../lib/supabase';
+import { subscribeWithPollingFallback } from '../lib/supabase';
 import {
   fetchZktecoDevices,
   upsertZktecoDevice,
@@ -120,19 +120,19 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
       fetchStatus(false);
     }, 5000);
 
-    const channel = supabase
-      .channel('zkteco-panel-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'zkteco_devices' }, () => {
-        loadSupabaseDevices();
-      })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'biometric_logs' }, () => {
-        fetchStatus(false);
-      })
-      .subscribe();
+    const unsubscribeRealtime = subscribeWithPollingFallback(
+      'zkteco-panel-realtime',
+      [
+        { table: 'zkteco_devices', onChange: () => loadSupabaseDevices() },
+        { table: 'biometric_logs', event: 'INSERT', onChange: () => fetchStatus(false) },
+      ],
+      () => loadSupabaseDevices(),
+      15000
+    );
 
     return () => {
       clearInterval(interval);
-      supabase.removeChannel(channel);
+      unsubscribeRealtime();
     };
   }, [fetchStatus, loadSupabaseDevices]);
 

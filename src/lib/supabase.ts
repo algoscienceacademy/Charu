@@ -12,7 +12,88 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     detectSessionInUrl: true,
   },
+  realtime: {
+    params: {
+      eventsPerSecond: 10,
+    },
+    reconnectAfterMs: (tries: number) => {
+      if (tries >= 2) return 60000;
+      return [1500, 4000][tries] || 4000;
+    },
+  },
 });
+
+/**
+ * Subscribe to Supabase Realtime tables with automatic graceful fallback to
+ * periodic HTTPS polling if the browser/network blocks or drops WebSockets.
+ * Prevents infinite WebSocket reconnect console errors.
+ */
+export function subscribeWithPollingFallback(
+  channelName: string,
+  tables: Array<{ table: string; event?: '*' | 'INSERT' | 'UPDATE' | 'DELETE'; onChange: () => void }>,
+  onFallbackPoll: () => void,
+  pollIntervalMs = 25000
+): () => void {
+  let disposed = false;
+  let errorCount = 0;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+  const startPollingFallback = () => {
+    if (disposed || pollTimer) return;
+    pollTimer = setInterval(() => {
+      if (!disposed && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        onFallbackPoll();
+      }
+    }, pollIntervalMs);
+  };
+
+  try {
+    let ch = supabase.channel(channelName);
+    for (const item of tables) {
+      ch = ch.on(
+        'postgres_changes',
+        { event: item.event || '*', schema: 'public', table: item.table },
+        () => {
+          if (!disposed) item.onChange();
+        }
+      );
+    }
+
+    activeChannel = ch.subscribe(status => {
+      if (disposed) return;
+      if (status === 'SUBSCRIBED') {
+        errorCount = 0;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        errorCount += 1;
+        if (errorCount >= 2 && activeChannel) {
+          const chToRemove = activeChannel;
+          activeChannel = null;
+          supabase.removeChannel(chToRemove).catch(() => {});
+          if (supabase.getChannels().length === 0) {
+            supabase.realtime.disconnect();
+          }
+          startPollingFallback();
+        }
+      }
+    });
+  } catch {
+    startPollingFallback();
+  }
+
+  return () => {
+    disposed = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (activeChannel) {
+      const chToRemove = activeChannel;
+      activeChannel = null;
+      supabase.removeChannel(chToRemove).catch(() => {});
+    }
+  };
+}
 
 /**
  * Upload a File or base64 data URL to Supabase Storage ('avatars' or 'documents')
