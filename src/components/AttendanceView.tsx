@@ -574,7 +574,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             }`}
           >
             <FileEdit className="w-3.5 h-3.5" />
-            <span>{locale === 'bn' ? 'সংশোধন ও TY ডিউটি' : 'Adjustments & TY'}</span>
+            <span>{locale === 'bn' ? 'সংশোধন (Adjustment)' : 'Adjustments'}</span>
             {adjustments.filter(a => a.status === 'pending').length > 0 && (
               <span className={`px-1.5 py-0.2 rounded text-[9px] font-mono font-extrabold ${subTab === 'adjustments' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-700'}`}>
                 {adjustments.filter(a => a.status === 'pending').length}
@@ -646,13 +646,45 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                   </div>
                 )}
 
-                {todayRecord && todayRecord.isLate && !todayRecord.adjusted && (
+                {((todayRecord && todayRecord.isLate && !todayRecord.adjusted) || !todayRecord || todayRecord.status === 'absent') && (
                   <button
-                    onClick={() => onRequestAdjustment(todayRecord)}
+                    onClick={() =>
+                      onRequestAdjustment(
+                        todayRecord || {
+                          id: `abs-${currentEmpId}-${bdToday}`,
+                          empId: currentEmpId,
+                          empName: currentEmpProfile ? (locale === 'bn' ? currentEmpProfile.nameBn : currentEmpProfile.nameEn) : `Emp #${currentEmpId}`,
+                          deptId: currentEmpProfile?.employment.deptId || 'common',
+                          sectionId: currentEmpProfile?.employment.sectionId || 'common',
+                          dateKey: bdToday,
+                          month: bdToday.slice(0, 7),
+                          year: Number(bdToday.slice(0, 4)),
+                          shiftId: currentEmpProfile?.schedule?.defaultShiftId || 'general',
+                          shiftStart: '08:00',
+                          shiftEnd: '17:00',
+                          inAt: null,
+                          outAt: null,
+                          punchCount: 0,
+                          workedMinutes: 0,
+                          lateMinutes: 0,
+                          isLate: false,
+                          earlyOutMinutes: 0,
+                          otMinutes: 0,
+                          status: 'absent',
+                          adjusted: false,
+                          manualEntry: false,
+                          locked: false,
+                        }
+                      )
+                    }
                     className="px-4 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-[#EC1C24]/30 flex items-center gap-1.5"
                   >
                     <FileEdit className="w-3.5 h-3.5" />
-                    <span>{locale === 'bn' ? 'দেরি প্রত্যাহারের আবেদন' : 'Request Adjustment'}</span>
+                    <span>
+                      {todayRecord && todayRecord.isLate
+                        ? (locale === 'bn' ? 'দেরি প্রত্যাহারের আবেদন' : 'Request Adjustment')
+                        : (locale === 'bn' ? 'সংশোধন / TY ডিউটি আবেদন' : 'Request Adjustment / TY')}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1620,7 +1652,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             <div className="p-4 border-b border-[#EDE4DC] flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#FAF6F2]">
               <div>
                 <h3 className="font-bold text-sm text-[#2A1A1B] flex items-center gap-2">
-                  <span>{locale === 'bn' ? 'দেরি ও TY ডিউটি সংশোধন তালিকা' : 'Late & TY Duty Adjustments'}</span>
+                  <span>{locale === 'bn' ? 'উপস্থিতি সংশোধন তালিকা (Adjustment)' : 'Attendance Adjustments'}</span>
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#EC1C24] text-white">
                     {visibleAdjs.length}
                   </span>
