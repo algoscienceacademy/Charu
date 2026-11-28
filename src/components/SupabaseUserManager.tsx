@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Locale, Role, UserSession } from '../types';
+import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
 import {
   fetchAllProfiles,
   updateUserProfileRole,
@@ -29,17 +30,6 @@ interface SupabaseUserManagerProps {
   locale: Locale;
   currentUid?: string;
 }
-
-const DEPT_MAP: Record<string, { en: string; bn: string }> = {
-  casting: { en: 'Casting & Moulding', bn: 'কাস্টিং ও মোল্ডিং' },
-  glazing: { en: 'Glazing & Surface Tech', bn: 'গ্লেজিং ও সারফেস টেক' },
-  kiln: { en: 'Kiln & Firing', bn: 'কিলন ও ফায়ারিং' },
-  packing: { en: 'Sorting & Packing', bn: 'বাছাই ও প্যাকেজিং' },
-  qa: { en: 'Quality Assurance', bn: 'গুণমান নিয়ন্ত্রণ (QA)' },
-  maintenance: { en: 'Engineering & Maintenance', bn: 'প্রকৌশল ও রক্ষণাবেক্ষণ' },
-  hr: { en: 'HR & Administration', bn: 'এইচআর ও প্রশাসন' },
-  accounts: { en: 'Accounts & Finance', bn: 'হিসাব ও অর্থ' },
-};
 
 export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale, currentUid }) => {
   const isBn = locale === 'bn';
@@ -69,7 +59,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
   const [nameEn, setNameEn] = useState('');
   const [nameBn, setNameBn] = useState('');
   const [role, setRole] = useState<Role>('employee');
-  const [deptId, setDeptId] = useState('casting');
+  const [deptId, setDeptId] = useState(CHARU_FACTORY_SECTIONS[0].id);
   const [sendEmail, setSendEmail] = useState(true);
   const [savingUser, setSavingUser] = useState(false);
 
@@ -148,7 +138,11 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
     setNameEn(u.nameEn);
     setNameBn(u.nameBn);
     setRole(u.role);
-    setDeptId(u.deptIds[0] || 'casting');
+    const resolved =
+      CHARU_FACTORY_SECTIONS.find(s => s.id === u.deptIds?.[0]) ||
+      resolveOfficialSection(u.deptNameEn || u.deptIds?.[0] || '') ||
+      CHARU_FACTORY_SECTIONS[0];
+    setDeptId(resolved.id);
     setSendEmail(true);
     setShowForm(true);
   };
@@ -246,7 +240,10 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
     setStatusMsg(null);
     setLastEmailDispatch(null);
 
-    const d = DEPT_MAP[deptId] || DEPT_MAP.casting;
+    const sec =
+      CHARU_FACTORY_SECTIONS.find(s => s.id === deptId) ||
+      resolveOfficialSection(deptId) ||
+      CHARU_FACTORY_SECTIONS[0];
 
     if (editingUid) {
       const res = await updateAuthUserViaServer({
@@ -258,9 +255,9 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
         nameEn: nameEn.trim(),
         nameBn: nameBn.trim() || nameEn.trim(),
         role,
-        deptId,
-        deptNameEn: d.en,
-        deptNameBn: d.bn,
+        deptId: sec.id,
+        deptNameEn: sec.nameEn,
+        deptNameBn: sec.nameBn,
         sendEmail,
       });
       setSavingUser(false);
@@ -296,9 +293,9 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
       nameEn: nameEn.trim() || email.split('@')[0],
       nameBn: nameBn.trim() || nameEn.trim() || email.split('@')[0],
       role,
-      deptId,
-      deptNameEn: d.en,
-      deptNameBn: d.bn,
+      deptId: sec.id,
+      deptNameEn: sec.nameEn,
+      deptNameBn: sec.nameBn,
       sendEmail,
     });
 
@@ -636,16 +633,13 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
             <select
               value={deptId}
               onChange={e => setDeptId(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white"
+              className="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white font-semibold"
             >
-              <option value="casting">Casting & Moulding</option>
-              <option value="glazing">Glazing & Surface Tech</option>
-              <option value="kiln">Kiln & Firing</option>
-              <option value="packing">Sorting & Packing</option>
-              <option value="qa">Quality Assurance</option>
-              <option value="maintenance">Engineering & Maintenance</option>
-              <option value="hr">HR & Administration</option>
-              <option value="accounts">Accounts & Finance</option>
+              {CHARU_FACTORY_SECTIONS.map(sec => (
+                <option key={sec.id} value={sec.id}>
+                  {isBn ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
+                </option>
+              ))}
             </select>
           </div>
 

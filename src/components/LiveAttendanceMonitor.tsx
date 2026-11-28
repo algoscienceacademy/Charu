@@ -46,6 +46,7 @@ import {
 } from 'lucide-react';
 import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { toBanglaDigits } from '../data/translations';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import {
   EMPLOYEE_UPCOMING_SCHEDULE,
   LiveAttendanceEntry,
@@ -1551,14 +1552,11 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   className="w-full text-xs bg-[#F9F6F0] border border-[#EDE4DC] rounded-xl px-2.5 py-1.5 font-bold text-[#2A1A1B] focus:outline-none focus:border-[#EC1C24]"
                 >
                   <option value="all">{locale === 'bn' ? '🏢 সকল বিভাগ (সম্পূর্ণ কারখানা)' : 'All Departments (Entire Factory)'}</option>
-                  <option value="casting">{locale === 'bn' ? 'কাস্টিং ও মোল্ডিং' : 'Casting & Moulding'}</option>
-                  <option value="glazing">{locale === 'bn' ? 'গ্লেজিং ও সারফেস টেক' : 'Glazing Tech'}</option>
-                  <option value="kiln">{locale === 'bn' ? 'কিলন ও ফায়ারিং' : 'Kiln & Firing'}</option>
-                  <option value="packing">{locale === 'bn' ? 'বাছাই ও প্যাকেজিং' : 'Sorting & Packing'}</option>
-                  <option value="qa">{locale === 'bn' ? 'গুণমান নিয়ন্ত্রণ (QA)' : 'Quality Assurance'}</option>
-                  <option value="maintenance">{locale === 'bn' ? 'প্রকৌশল ও রক্ষণাবেক্ষণ' : 'Maintenance'}</option>
-                  <option value="hr">{locale === 'bn' ? 'এইচআর ও প্রশাসন' : 'HR & Admin'}</option>
-                  <option value="accounts">{locale === 'bn' ? 'হিসাব ও অর্থ' : 'Accounts & Finance'}</option>
+                  {CHARU_FACTORY_SECTIONS.map(sec => (
+                    <option key={sec.id} value={sec.id}>
+                      {locale === 'bn' ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
+                    </option>
+                  ))}
                 </select>
               </div>
 

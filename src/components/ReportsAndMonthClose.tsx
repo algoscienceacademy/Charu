@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { formatLocalizedDate, formatLocalizedNumber, toBanglaDigits } from '../data/translations';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 
 interface ReportsAndMonthCloseProps {
   employees: Employee[];
@@ -208,9 +209,11 @@ export const ReportsAndMonthClose: React.FC<ReportsAndMonthCloseProps> = ({
               className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B]"
             >
               <option value="all">{locale === 'bn' ? 'সকল বিভাগ' : 'All Departments'}</option>
-              <option value="Casting & Moulding">Casting & Moulding</option>
-              <option value="Glazing & Surface Tech">Glazing</option>
-              <option value="Kiln & Firing">Kiln</option>
+              {CHARU_FACTORY_SECTIONS.map(sec => (
+                <option key={sec.id} value={sec.nameEn}>
+                  {locale === 'bn' ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
+                </option>
+              ))}
             </select>
           </div>
 
