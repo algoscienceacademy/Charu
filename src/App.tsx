@@ -1295,7 +1295,8 @@ export default function App() {
                       </button>
                     )}
 
-                    {canAccess('manage_zkteco_devices') && (
+                    {/* ZKTeco Hardware & ADMS Machine Setup - STRICTLY SUPER ADMIN ONLY */}
+                    {currentUser.role === 'superAdmin' && (
                       <button
                         onClick={() => setActiveNav('zkteco')}
                         className={`w-full px-3 py-2.5 rounded-xl font-bold flex items-center justify-between transition ${

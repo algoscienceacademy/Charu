@@ -155,15 +155,18 @@ test('Workforce Map density tiers classification and color codes', () => {
 
 test('Role & Permission Hierarchy and Power Distribution Rules', () => {
   // Check hierarchy role mapping
-  assert.equal(getHierarchyRole('superAdmin'), 'admin');
+  assert.equal(getHierarchyRole('superAdmin'), 'superAdmin');
   assert.equal(getHierarchyRole('hrManager'), 'admin');
   assert.equal(getHierarchyRole('hod'), 'hod');
+  assert.equal(getHierarchyRole('assistantHod'), 'assistantHod');
   assert.equal(getHierarchyRole('employee'), 'employee');
 
-  // Verify Admin default powers (all enabled)
+  // Verify Admin default powers
   assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'hrManager', 'manual_attendance_entry'), true);
   assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'superAdmin', 'execute_month_lock'), true);
   assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'hrManager', 'register_new_employee'), true);
+  assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'superAdmin', 'manage_zkteco_devices'), true);
+  assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'hrManager', 'manage_zkteco_devices'), false);
 
   // Verify HOD initial managerial powers vs restrictions
   assert.equal(hasPermission(DEFAULT_ROLE_PERMISSIONS, 'hod', 'hod_approve_leave'), true);

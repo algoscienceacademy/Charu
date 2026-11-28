@@ -98,8 +98,13 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
 
   // Get active system role to switch to for this hierarchy tier
   const getSystemRoleForHierarchy = (hRole: HierarchyRole): Role => {
+    if (hRole === 'superAdmin') return 'superAdmin';
+    if (hRole === 'gm') return 'gm';
+    if (hRole === 'productionManager') return 'productionManager';
     if (hRole === 'admin') return 'hrManager';
+    if (hRole === 'hrExecutive') return 'hrExecutive';
     if (hRole === 'hod') return 'hod';
+    if (hRole === 'assistantHod') return 'assistantHod';
     return 'employee';
   };
 
@@ -161,220 +166,147 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
       {/* MASTER DEPARTMENT, EMPLOYEE TYPE & DESIGNATION CREATOR (Moved from Onboarding per user instruction) */}
       <MasterOrgSettings locale={locale} />
 
-      {/* 3 PRIMARY HIERARCHY ROLE TABS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {/* TAB 1: HR ADMIN */}
-        <div
-          onClick={() => setSelectedRole('admin')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
-            selectedRole === 'admin'
-              ? 'border-[#EC1C24] bg-white ring-2 ring-[#EC1C24]/30 shadow-lg'
-              : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#8C7B7C]'
-          }`}
-        >
-          {selectedRole === 'admin' && (
-            <div className="absolute top-0 right-0 w-24 h-24 bg-[#EC1C24]/10 rounded-full blur-xl pointer-events-none" />
-          )}
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shadow-md ${
-                  selectedRole === 'admin'
-                    ? 'bg-[#EC1C24] text-white'
-                    : 'bg-white border border-[#EDE4DC] text-[#EC1C24]'
-                }`}
-              >
-                <Crown className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-[#8C7B7C] tracking-wider">
-                  {locale === 'bn' ? 'সর্বোচ্চ স্তর (Tier 1)' : 'TOP TIER (TIER 1)'}
-                </span>
-                <h3 className="text-base font-black text-[#2A1A1B]">
-                  {locale === 'bn' ? 'এইচআর অ্যাডমিন' : 'HR Admin / Super Admin'}
-                </h3>
-              </div>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                selectedRole === 'admin'
-                  ? 'bg-[#EC1C24] text-white'
-                  : 'bg-[#F2E4DA] text-[#2A1A1B]'
+      {/* 8 ROLE SELECTOR CARDS (SUPER ADMIN, GM, PM, HR ADMIN, HR EXECUTIVE, HOD, ASSISTANT HOD, EMPLOYEE) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          {
+            key: 'superAdmin' as HierarchyRole,
+            sysRole: 'superAdmin' as Role,
+            badge: locale === 'bn' ? 'সুপার ব্যাকএন্ড' : 'CORE ADMIN',
+            title: locale === 'bn' ? 'সুপার অ্যাডমিন' : 'Super Admin',
+            desc: locale === 'bn' ? 'ব্যাকএন্ড ও সম্পূর্ণ সিস্টেম, জেডকেটেকো মেশিন সেটআপ ও সকল ক্ষমতা।' : 'Full backend, ZKTeco ADMS machine setup & total system powers.',
+            color: 'from-amber-600 to-red-600',
+            icon: Crown,
+          },
+          {
+            key: 'gm' as HierarchyRole,
+            sysRole: 'gm' as Role,
+            badge: locale === 'bn' ? 'টপ এক্সিকিউটিভ' : 'TOP EXECUTIVE',
+            title: locale === 'bn' ? 'জেনারেল ম্যানেজার (GM)' : 'General Manager (GM)',
+            desc: locale === 'bn' ? 'কারখানার চূড়ান্ত অনুমোদন, এইচওডি ছুটির ৩য় পর্যায় ও পূর্ণ অডিট।' : 'Factory top authority, HOD leave final approval, reports & audits.',
+            color: 'from-indigo-600 to-purple-600',
+            icon: Shield,
+          },
+          {
+            key: 'productionManager' as HierarchyRole,
+            sysRole: 'productionManager' as Role,
+            badge: locale === 'bn' ? 'অপারেশনস হেড' : 'PLANT HEAD',
+            title: locale === 'bn' ? 'প্রোডাকশন ম্যানেজার (PM)' : 'Production Manager (PM)',
+            desc: locale === 'bn' ? 'উৎপাদন ও রোস্টার, এইচওডি ছুটি ও ডে-অফ ১ম পর্যায় অনুমোদন।' : 'Plant operations, HOD leave & day-off 1st level approvals.',
+            color: 'from-emerald-600 to-teal-700',
+            icon: Briefcase,
+          },
+          {
+            key: 'admin' as HierarchyRole,
+            sysRole: 'hrManager' as Role,
+            badge: locale === 'bn' ? 'এইচআর প্রশাসন' : 'HR ADMIN',
+            title: locale === 'bn' ? 'এইচআর অ্যাডমিন / ম্যানেজার' : 'Admin (HR Manager)',
+            desc: locale === 'bn' ? 'এইচআর প্রশাসন, ছুটির চূড়ান্ত অনুমোদন ও পলিসি (মেশিন সেটআপ ছাড়া)।' : 'Core HR administration, employee leave finalization & policies.',
+            color: 'from-red-600 to-rose-700',
+            icon: Crown,
+          },
+          {
+            key: 'hrExecutive' as HierarchyRole,
+            sysRole: 'hrExecutive' as Role,
+            badge: locale === 'bn' ? 'এইচআর ডেস্ক' : 'HR DESK',
+            title: locale === 'bn' ? 'এইচআর এক্সিকিউটিভ' : 'HR Executive',
+            desc: locale === 'bn' ? 'দৈনন্দিন অনবোর্ডিং, এন্ট্রি, হাজিরা ও অ্যাডজাস্টমেন্ট পর্যবেক্ষণ।' : 'Daily attendance monitoring, onboarding, salary export & logs.',
+            color: 'from-sky-600 to-blue-700',
+            icon: Users,
+          },
+          {
+            key: 'hod' as HierarchyRole,
+            sysRole: 'hod' as Role,
+            badge: locale === 'bn' ? 'সেকশন হেড' : 'DEPT HEAD',
+            title: locale === 'bn' ? 'বিভাগীয় প্রধান (HOD)' : 'Head of Dept (HOD)',
+            desc: locale === 'bn' ? 'নিজ সেকশনের ছুটি অনুমোদন, লেট প্রত্যাহার সুপারিশ ও ওভারটাইম ভেরিফাই।' : 'Section leave approvals, late waivers, OT verifications & roster.',
+            color: 'from-amber-500 to-orange-600',
+            icon: Briefcase,
+          },
+          {
+            key: 'assistantHod' as HierarchyRole,
+            sysRole: 'assistantHod' as Role,
+            badge: locale === 'bn' ? 'সহকারী এইচওডি' : 'ASST HOD',
+            title: locale === 'bn' ? 'অ্যাসিস্ট্যান্ট এইচওডি' : 'Assistant of HOD',
+            desc: locale === 'bn' ? 'এইচওডির সহকারী হিসেবে রোস্টার ও প্রাথমিক হাজিরা পর্যবেক্ষণ ও ক্ষমতা।' : 'Assists HOD in section rosters, checks & custom delegated powers.',
+            color: 'from-teal-600 to-emerald-600',
+            icon: User,
+          },
+          {
+            key: 'employee' as HierarchyRole,
+            sysRole: 'employee' as Role,
+            badge: locale === 'bn' ? 'সেলফ সার্ভিস' : 'SELF-SERVICE',
+            title: locale === 'bn' ? 'সাধারণ কর্মী (Employee)' : 'General Employee',
+            desc: locale === 'bn' ? 'উপস্থিতি দেখা, ছুটির আবেদন, লেট সমন্বয় আবেদন ও নোটিশ পড়া।' : 'Personal attendance logs, apply leave, request adjustments & notice view.',
+            color: 'from-slate-700 to-zinc-800',
+            icon: User,
+          },
+        ].map(item => {
+          const isSelected = selectedRole === item.key;
+          const activeRolePerms = permissions[item.key] || {};
+          const activePowersCount = Object.values(activeRolePerms).filter(Boolean).length;
+          const IconComp = item.icon;
+
+          return (
+            <div
+              key={item.key}
+              onClick={() => setSelectedRole(item.key)}
+              className={`p-3.5 rounded-2xl border transition-all cursor-pointer relative overflow-hidden flex flex-col justify-between ${
+                isSelected
+                  ? 'border-[#EC1C24] bg-white ring-2 ring-[#EC1C24]/30 shadow-md'
+                  : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#8C7B7C]'
               }`}
             >
-              {formatLocalizedNumber(
-                Object.values(permissions.admin).filter(Boolean).length,
-                locale
-              )}
-              /{formatLocalizedNumber(totalCount, locale)}
-            </span>
-          </div>
-          <p className="text-[11px] text-[#8C7B7C] mt-2.5">
-            {locale === 'bn'
-              ? 'কোম্পানির সকল বিষয় অ্যাড, এডিট, রিমুভ, পলিসি ও বেতন লক করার পূর্ণ ক্ষমতা।'
-              : 'Unrestricted authority to add, edit, approve, close months, and manage policies.'}
-          </p>
-
-          <div className="mt-3 pt-2.5 border-t border-[#EDE4DC] flex items-center justify-between text-xs">
-            <span className="text-[10px] text-[#15803D] font-bold flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" />
-              {locale === 'bn' ? 'সর্বোচ্চ ক্ষমতা' : 'Full Power'}
-            </span>
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                onSwitchRole('hrManager');
-              }}
-              className="text-[11px] font-bold text-[#EC1C24] hover:underline flex items-center gap-1"
-            >
-              <span>{locale === 'bn' ? 'এই রোলে সুইচ করুন' : 'Test as Admin'}</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-
-        {/* TAB 2: HOD (HEAD OF DEPARTMENT) */}
-        <div
-          onClick={() => setSelectedRole('hod')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
-            selectedRole === 'hod'
-              ? 'border-[#EC1C24] bg-white ring-2 ring-[#EC1C24]/30 shadow-lg'
-              : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#8C7B7C]'
-          }`}
-        >
-          {selectedRole === 'hod' && (
-            <div className="absolute top-0 right-0 w-24 h-24 bg-[#FF6B57]/10 rounded-full blur-xl pointer-events-none" />
-          )}
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shadow-md ${
-                  selectedRole === 'hod'
-                    ? 'bg-[#FF6B57] text-white'
-                    : 'bg-white border border-[#EDE4DC] text-[#FF6B57]'
-                }`}
-              >
-                <Briefcase className="w-5 h-5" />
-              </div>
               <div>
-                <span className="text-[10px] uppercase font-bold text-[#8C7B7C] tracking-wider">
-                  {locale === 'bn' ? 'মধ্যম স্তর (Tier 2)' : 'MANAGERIAL (TIER 2)'}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-white shadow-xs bg-gradient-to-br ${item.color}`}
+                    >
+                      <IconComp className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-[#8C7B7C] tracking-wider block">
+                        {item.badge}
+                      </span>
+                      <h4 className="text-xs font-black text-[#2A1A1B] leading-tight">
+                        {item.title}
+                      </h4>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                      isSelected ? 'bg-[#EC1C24] text-white' : 'bg-[#F2E4DA] text-[#2A1A1B]'
+                    }`}
+                  >
+                    {formatLocalizedNumber(activePowersCount, locale)}/{formatLocalizedNumber(totalCount, locale)}
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#8C7B7C] mt-2 line-clamp-2">
+                  {item.desc}
+                </p>
+              </div>
+
+              <div className="mt-2.5 pt-2 border-t border-[#EDE4DC] flex items-center justify-between text-xs">
+                <span className="text-[9px] text-[#15803D] font-bold flex items-center gap-1">
+                  <CheckCircle2 className="w-2.5 h-2.5" />
+                  <span>{isSelected ? (locale === 'bn' ? 'নির্বাচিত' : 'Active') : (locale === 'bn' ? 'সক্রিয়' : 'Select')}</span>
                 </span>
-                <h3 className="text-base font-black text-[#2A1A1B]">
-                  {locale === 'bn' ? 'বিভাগীয় প্রধান (HOD)' : 'Head of Dept (HOD)'}
-                </h3>
+                <button
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onSwitchRole(item.sysRole);
+                  }}
+                  className="text-[10px] font-bold text-[#EC1C24] hover:underline flex items-center gap-0.5"
+                >
+                  <span>{locale === 'bn' ? 'সুইচ' : 'Switch'}</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </button>
               </div>
             </div>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                selectedRole === 'hod'
-                  ? 'bg-[#EC1C24] text-white'
-                  : 'bg-[#F2E4DA] text-[#2A1A1B]'
-              }`}
-            >
-              {formatLocalizedNumber(
-                Object.values(permissions.hod).filter(Boolean).length,
-                locale
-              )}
-              /{formatLocalizedNumber(totalCount, locale)}
-            </span>
-          </div>
-          <p className="text-[11px] text-[#8C7B7C] mt-2.5">
-            {locale === 'bn'
-              ? 'প্রাথমিক ক্ষমতা: ছুটি অনুমোদন, লেট প্রত্যাহার সুপারিশ ও ওভারটাইম কারেকশন।'
-              : 'Initial managerial powers: approve leave, review late adjustment, verify OT minutes.'}
-          </p>
-
-          <div className="mt-3 pt-2.5 border-t border-[#EDE4DC] flex items-center justify-between text-xs">
-            <span className="text-[10px] text-[#2A1A1B] font-bold flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-[#FF6B57]" />
-              {locale === 'bn' ? 'বিভাগীয় ক্ষমতা' : 'Dept Manager'}
-            </span>
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                onSwitchRole('hod');
-              }}
-              className="text-[11px] font-bold text-[#EC1C24] hover:underline flex items-center gap-1"
-            >
-              <span>{locale === 'bn' ? 'এই রোলে সুইচ করুন' : 'Test as HOD'}</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-
-        {/* TAB 3: GENERAL EMPLOYEE */}
-        <div
-          onClick={() => setSelectedRole('employee')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer relative overflow-hidden ${
-            selectedRole === 'employee'
-              ? 'border-[#EC1C24] bg-white ring-2 ring-[#EC1C24]/30 shadow-lg'
-              : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#8C7B7C]'
-          }`}
-        >
-          {selectedRole === 'employee' && (
-            <div className="absolute top-0 right-0 w-24 h-24 bg-[#8E0F15]/10 rounded-full blur-xl pointer-events-none" />
-          )}
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shadow-md ${
-                  selectedRole === 'employee'
-                    ? 'bg-[#2A1A1B] text-white'
-                    : 'bg-white border border-[#EDE4DC] text-[#2A1A1B]'
-                }`}
-              >
-                <User className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-[#8C7B7C] tracking-wider">
-                  {locale === 'bn' ? 'বেসিক স্তর (Tier 3)' : 'SELF-SERVICE (TIER 3)'}
-                </span>
-                <h3 className="text-base font-black text-[#2A1A1B]">
-                  {locale === 'bn' ? 'সাধারণ কর্মী (Employee)' : 'General Employee'}
-                </h3>
-              </div>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                selectedRole === 'employee'
-                  ? 'bg-[#EC1C24] text-white'
-                  : 'bg-[#F2E4DA] text-[#2A1A1B]'
-              }`}
-            >
-              {formatLocalizedNumber(
-                Object.values(permissions.employee).filter(Boolean).length,
-                locale
-              )}
-              /{formatLocalizedNumber(totalCount, locale)}
-            </span>
-          </div>
-          <p className="text-[11px] text-[#8C7B7C] mt-2.5">
-            {locale === 'bn'
-              ? 'সেলফ সার্ভিস ক্ষমতা: উপস্থিতি দেখা, ছুটির আবেদন ও নোটিশ পড়া (অ্যাডমিন অপশন গোপন)।'
-              : 'Self-service: check-in, personal attendance log, apply leave, view notices (restricted admin tabs).'}
-          </p>
-
-          <div className="mt-3 pt-2.5 border-t border-[#EDE4DC] flex items-center justify-between text-xs">
-            <span className="text-[10px] text-[#8C7B7C] font-bold flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-[#8C7B7C]" />
-              {locale === 'bn' ? 'সীমিত সেলফ-সার্ভিস' : 'Restricted'}
-            </span>
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation();
-                onSwitchRole('employee');
-              }}
-              className="text-[11px] font-bold text-[#EC1C24] hover:underline flex items-center gap-1"
-            >
-              <span>{locale === 'bn' ? 'এই রোলে সুইচ করুন' : 'Test as Employee'}</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
       {/* ACTIVE ROLE CONTROL TOOLBAR */}

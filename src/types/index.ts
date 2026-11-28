@@ -11,6 +11,7 @@ export type Role =
   | 'hrManager'
   | 'hrExecutive'
   | 'hod'
+  | 'assistantHod'
   | 'supervisor'
   | 'employee'
   | 'accounts';

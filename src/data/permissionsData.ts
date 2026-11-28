@@ -7,7 +7,15 @@
 
 import { Role } from '../types';
 
-export type HierarchyRole = 'admin' | 'hod' | 'employee';
+export type HierarchyRole =
+  | 'superAdmin'
+  | 'gm'
+  | 'productionManager'
+  | 'admin'
+  | 'hrExecutive'
+  | 'hod'
+  | 'assistantHod'
+  | 'employee';
 
 export interface PermissionDefinition {
   id: string;
@@ -401,7 +409,124 @@ export const ALL_PERMISSIONS: PermissionDefinition[] = [
 export type RolePermissionMap = Record<HierarchyRole, Record<string, boolean>>;
 
 export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
-  // 1. HR ADMIN: Has ALL powers enabled by default
+  // 1. SUPER ADMIN: Supreme Access (Full System, Backend, ZKTeco Machines, All Setup & Permissions)
+  superAdmin: {
+    view_own_attendance: true,
+    view_live_attendance: true,
+    view_live_attendance_all_sections: true,
+    view_team_attendance: true,
+    manual_attendance_entry: true,
+    export_attendance_sheet: true,
+    view_biometric_logs: true,
+    request_late_withdrawal: true,
+    hod_approve_adjustment: true,
+    hr_approve_adjustment: true,
+    apply_personal_leave: true,
+    view_leave_quota: true,
+    view_all_leave_balances: true,
+    hod_approve_leave: true,
+    hr_approve_leave: true,
+    adjust_leave_quota: true,
+    view_own_overtime: true,
+    hod_verify_overtime: true,
+    hr_authorize_overtime: true,
+    manage_shifts_roster: true,
+    upload_section_roster: true,
+    manual_update_roster: true,
+    view_own_profile: true,
+    view_employee_directory: true,
+    register_new_employee: true,
+    edit_employee_details: true,
+    view_restricted_bank_salary: true,
+    view_salary_sheet_export: true,
+    execute_month_lock: true,
+    view_analytics_cockpit: true,
+    view_notices: true,
+    publish_notices: true,
+    manage_zkteco_devices: true, // Only Super Admin has hardware & ADMS setup
+    view_audit_trail: true,
+    manage_role_permissions: true,
+  },
+
+  // 2. GENERAL MANAGER (GM): Factory High Command (Final approvals, Analytics, Overtime & Quotas)
+  gm: {
+    view_own_attendance: true,
+    view_live_attendance: true,
+    view_live_attendance_all_sections: true,
+    view_team_attendance: true,
+    manual_attendance_entry: false,
+    export_attendance_sheet: true,
+    view_biometric_logs: true,
+    request_late_withdrawal: true,
+    hod_approve_adjustment: true,
+    hr_approve_adjustment: true,
+    apply_personal_leave: true,
+    view_leave_quota: true,
+    view_all_leave_balances: true,
+    hod_approve_leave: true,
+    hr_approve_leave: true,
+    adjust_leave_quota: false,
+    view_own_overtime: true,
+    hod_verify_overtime: true,
+    hr_authorize_overtime: true,
+    manage_shifts_roster: true,
+    upload_section_roster: false,
+    manual_update_roster: false,
+    view_own_profile: true,
+    view_employee_directory: true,
+    register_new_employee: false,
+    edit_employee_details: false,
+    view_restricted_bank_salary: true,
+    view_salary_sheet_export: true,
+    execute_month_lock: true,
+    view_analytics_cockpit: true,
+    view_notices: true,
+    publish_notices: true,
+    manage_zkteco_devices: false,
+    view_audit_trail: true,
+    manage_role_permissions: false,
+  },
+
+  // 3. PRODUCTION MANAGER (PM): Factory Operations & Roster/Leave Flow
+  productionManager: {
+    view_own_attendance: true,
+    view_live_attendance: true,
+    view_live_attendance_all_sections: true,
+    view_team_attendance: true,
+    manual_attendance_entry: false,
+    export_attendance_sheet: true,
+    view_biometric_logs: true,
+    request_late_withdrawal: true,
+    hod_approve_adjustment: true,
+    hr_approve_adjustment: false,
+    apply_personal_leave: true,
+    view_leave_quota: true,
+    view_all_leave_balances: true,
+    hod_approve_leave: true,
+    hr_approve_leave: false,
+    adjust_leave_quota: false,
+    view_own_overtime: true,
+    hod_verify_overtime: true,
+    hr_authorize_overtime: false,
+    manage_shifts_roster: true,
+    upload_section_roster: true,
+    manual_update_roster: true,
+    view_own_profile: true,
+    view_employee_directory: true,
+    register_new_employee: false,
+    edit_employee_details: false,
+    view_restricted_bank_salary: false,
+    view_salary_sheet_export: false,
+    execute_month_lock: false,
+    view_analytics_cockpit: true,
+    view_notices: true,
+    publish_notices: true,
+    manage_zkteco_devices: false,
+    view_audit_trail: false,
+    manage_role_permissions: false,
+  },
+
+  // 4. HR ADMIN / HR MANAGER: All functional HR operations, but NO ZKTeco Hardware setup
   admin: {
     view_own_attendance: true,
     view_live_attendance: true,
@@ -435,31 +560,70 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
     view_analytics_cockpit: true,
     view_notices: true,
     publish_notices: true,
-    manage_zkteco_devices: true,
+    manage_zkteco_devices: false, // Per requirement: ZKTeco machine setup is Super Admin only
     view_audit_trail: true,
     manage_role_permissions: true,
   },
 
-  // 2. HOD: Managerial powers (Approve leaves, verify adjustments, check OT, view directory, view team attendance)
+  // 5. HR EXECUTIVE: Day-to-day HR operations, onboarding, adjustments & attendance
+  hrExecutive: {
+    view_own_attendance: true,
+    view_live_attendance: true,
+    view_live_attendance_all_sections: true,
+    view_team_attendance: true,
+    manual_attendance_entry: true,
+    export_attendance_sheet: true,
+    view_biometric_logs: true,
+    request_late_withdrawal: true,
+    hod_approve_adjustment: true,
+    hr_approve_adjustment: false,
+    apply_personal_leave: true,
+    view_leave_quota: true,
+    view_all_leave_balances: true,
+    hod_approve_leave: false,
+    hr_approve_leave: false,
+    adjust_leave_quota: false,
+    view_own_overtime: true,
+    hod_verify_overtime: false,
+    hr_authorize_overtime: false,
+    manage_shifts_roster: true,
+    upload_section_roster: true,
+    manual_update_roster: true,
+    view_own_profile: true,
+    view_employee_directory: true,
+    register_new_employee: true,
+    edit_employee_details: true,
+    view_restricted_bank_salary: false,
+    view_salary_sheet_export: true,
+    execute_month_lock: false,
+    view_analytics_cockpit: true,
+    view_notices: true,
+    publish_notices: true,
+    manage_zkteco_devices: false,
+    view_audit_trail: false,
+    manage_role_permissions: false,
+  },
+
+  // 6. HOD (HEAD OF DEPARTMENT): Section lead powers (Approve leaves, verify adjustments, check OT, view section logs)
   hod: {
     view_own_attendance: true,
     view_live_attendance: true,
     view_live_attendance_all_sections: false,
     view_team_attendance: true,
-    manual_attendance_entry: false, // Only HR
+    manual_attendance_entry: false,
     export_attendance_sheet: true,
-    view_biometric_logs: true, // Authorized HOD power to inspect machine logs
+    view_biometric_logs: true,
     request_late_withdrawal: true,
-    hod_approve_adjustment: true, // HOD initial recommendation
+    hod_approve_adjustment: true,
     hr_approve_adjustment: false,
     apply_personal_leave: true,
     view_leave_quota: true,
     view_all_leave_balances: true,
-    hod_approve_leave: true, // HOD approve leaves
+    hod_approve_leave: true,
     hr_approve_leave: false,
     adjust_leave_quota: false,
     view_own_overtime: true,
-    hod_verify_overtime: true, // HOD verify overtime
+    hod_verify_overtime: true,
     hr_authorize_overtime: false,
     manage_shifts_roster: true,
     upload_section_roster: true,
@@ -479,7 +643,46 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
     manage_role_permissions: false,
   },
 
-  // 3. EMPLOYEE: Self-service features only
+  // 7. ASSISTANT OF HOD: Assists the HOD in attendance, roster checking & preliminary verification
+  assistantHod: {
+    view_own_attendance: true,
+    view_live_attendance: true,
+    view_live_attendance_all_sections: false,
+    view_team_attendance: true,
+    manual_attendance_entry: false,
+    export_attendance_sheet: true,
+    view_biometric_logs: true,
+    request_late_withdrawal: true,
+    hod_approve_adjustment: false, // Can be toggled on by Admin
+    hr_approve_adjustment: false,
+    apply_personal_leave: true,
+    view_leave_quota: true,
+    view_all_leave_balances: true,
+    hod_approve_leave: false, // Can be toggled on by Admin
+    hr_approve_leave: false,
+    adjust_leave_quota: false,
+    view_own_overtime: true,
+    hod_verify_overtime: false,
+    hr_authorize_overtime: false,
+    manage_shifts_roster: true,
+    upload_section_roster: false,
+    manual_update_roster: true,
+    view_own_profile: true,
+    view_employee_directory: true,
+    register_new_employee: false,
+    edit_employee_details: false,
+    view_restricted_bank_salary: false,
+    view_salary_sheet_export: false,
+    execute_month_lock: false,
+    view_analytics_cockpit: true,
+    view_notices: true,
+    publish_notices: false,
+    manage_zkteco_devices: false,
+    view_audit_trail: false,
+    manage_role_permissions: false,
+  },
+
+  // 8. EMPLOYEE: Self-service features only
   employee: {
     view_own_attendance: true,
     view_live_attendance: false,
@@ -523,12 +726,15 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
  * Maps system Role into one of the 3 primary hierarchy levels: admin, hod, employee
  */
 export function getHierarchyRole(role: Role): HierarchyRole {
-  if (['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive'].includes(role)) {
-    return 'admin';
-  }
-  if (['hod', 'supervisor'].includes(role)) {
-    return 'hod';
-  }
+  if (role === 'superAdmin') return 'superAdmin';
+  if (role === 'gm') return 'gm';
+  if (role === 'productionManager') return 'productionManager';
+  if (role === 'hrManager') return 'admin';
+  if (role === 'hrExecutive') return 'hrExecutive';
+  if (role === 'hod') return 'hod';
+  if (role === 'assistantHod') return 'assistantHod';
+  if (role === 'supervisor') return 'assistantHod';
+  if (role === 'accounts') return 'admin';
   return 'employee';
 }
 
@@ -540,11 +746,21 @@ export function hasPermission(
   role: Role | HierarchyRole,
   permissionKey: string
 ): boolean {
-  const hRole = ['admin', 'hod', 'employee'].includes(role as string)
+  const allHierarchyKeys: HierarchyRole[] = [
+    'superAdmin',
+    'gm',
+    'productionManager',
+    'admin',
+    'hrExecutive',
+    'hod',
+    'assistantHod',
+    'employee',
+  ];
+  const hRole = allHierarchyKeys.includes(role as HierarchyRole)
     ? (role as HierarchyRole)
     : getHierarchyRole(role as Role);
 
-  const rolePerms = permissionsMap[hRole];
+  const rolePerms = permissionsMap[hRole] || permissionsMap.admin;
   if (!rolePerms) return false;
   return rolePerms[permissionKey] === true;
 }
