@@ -413,12 +413,15 @@ export default function App() {
   };
 
   const handleSubmitAdjustment = (adjData: Partial<AttendanceAdjustment>) => {
+    const baseDate = adjData.dateKey || new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const newAdj: AttendanceAdjustment = {
       id: `adj-${Date.now()}`,
       empId: adjData.empId || currentUser.empId,
       empName: adjData.empName || currentUser.nameEn,
-      deptId: adjData.deptId || 'casting',
-      dateKey: adjData.dateKey || '2026-10-30',
+      deptId: adjData.deptId || 'common',
+      dateKey: baseDate,
+      fromDate: adjData.fromDate || baseDate,
+      toDate: adjData.toDate || baseDate,
       type: adjData.type || 'lateWithdrawal',
       requestedIn: adjData.requestedIn || '08:00',
       reason: adjData.reason || '',
@@ -431,13 +434,13 @@ export default function App() {
     setAdjustments(prev => [newAdj, ...prev]);
     insertAdjustment(newAdj).catch(console.error);
 
-    // Add notification to HOD
+    const isTy = newAdj.type === 'tyDuty';
     const notif: NotificationItem = {
       id: `ntf-${Date.now()}`,
       toEmpId: '10003',
       type: 'adjustment_requested',
-      titleEn: `Pending Late Adjustment: ${newAdj.empName}`,
-      titleBn: `দেরি প্রত্যাহারের আবেদন: ${newAdj.empName}`,
+      titleEn: isTy ? `Pending TY Duty Request: ${newAdj.empName}` : `Pending Late Adjustment: ${newAdj.empName}`,
+      titleBn: isTy ? `TY ডিউটি আবেদন: ${newAdj.empName}` : `দেরি প্রত্যাহারের আবেদন: ${newAdj.empName}`,
       bodyEn: `Reason: ${newAdj.reason}`,
       bodyBn: `কারণ: ${newAdj.reason}`,
       isRead: false,
@@ -468,29 +471,79 @@ export default function App() {
     if (!adj) return;
 
     if (decision === 'approved') {
-      // Recalculate day and clear red late mark per App-Flow F5 & ATT-5
-      setAttendanceLogs(prev =>
-        prev.map(l => {
-          if (l.empId === adj.empId && l.dateKey === adj.dateKey) {
-            return {
-              ...l,
-              status: 'present',
-              isLate: false,
-              lateMinutes: 0,
-              adjusted: true,
-              adjustmentId: adjId,
-            };
+      if (adj.type === 'tyDuty') {
+        const start = new Date(`${(adj.fromDate || adj.dateKey).slice(0, 10)}T00:00:00Z`);
+        const end = new Date(`${(adj.toDate || adj.dateKey).slice(0, 10)}T00:00:00Z`);
+        const tyRecords: AttendanceRecord[] = [];
+        const cur = new Date(start <= end ? start : end);
+        const last = start <= end ? end : start;
+        let guard = 0;
+        while (cur <= last && guard < 62) {
+          const dKey = cur.toISOString().slice(0, 10);
+          tyRecords.push({
+            id: `att-ty-${adj.empId}-${dKey}`,
+            empId: adj.empId,
+            empName: adj.empName,
+            deptId: adj.deptId || 'common',
+            sectionId: adj.deptId || 'common',
+            dateKey: dKey,
+            month: dKey.slice(0, 7),
+            year: Number(dKey.slice(0, 4)) || 2026,
+            shiftId: 'general',
+            shiftStart: '08:00',
+            shiftEnd: '17:00',
+            inAt: '08:00',
+            outAt: '17:00',
+            punchCount: 1,
+            workedMinutes: 480,
+            lateMinutes: 0,
+            isLate: false,
+            earlyOutMinutes: 0,
+            otMinutes: 0,
+            status: 'present',
+            leaveTypeId: 'TY',
+            isTyDuty: true,
+            adjusted: true,
+            adjustmentId: adjId,
+            manualEntry: true,
+            locked: false,
+          });
+          cur.setUTCDate(cur.getUTCDate() + 1);
+          guard++;
+        }
+
+        setAttendanceLogs(prev => {
+          const map = new Map(prev.map(l => [`${l.empId}__${l.dateKey}`, l]));
+          for (const rec of tyRecords) {
+            map.set(`${rec.empId}__${rec.dateKey}`, rec);
           }
-          return l;
-        })
-      );
-      updateAttendanceLogByEmpDate(adj.empId, adj.dateKey, {
-        status: 'present',
-        isLate: false,
-        lateMinutes: 0,
-        adjusted: true,
-        adjustmentId: adjId,
-      }).catch(console.error);
+          return Array.from(map.values());
+        });
+        upsertAttendanceLogs(tyRecords).catch(console.error);
+      } else {
+        setAttendanceLogs(prev =>
+          prev.map(l => {
+            if (l.empId === adj.empId && l.dateKey === adj.dateKey) {
+              return {
+                ...l,
+                status: 'present',
+                isLate: false,
+                lateMinutes: 0,
+                adjusted: true,
+                adjustmentId: adjId,
+              };
+            }
+            return l;
+          })
+        );
+        updateAttendanceLogByEmpDate(adj.empId, adj.dateKey, {
+          status: 'present',
+          isLate: false,
+          lateMinutes: 0,
+          adjusted: true,
+          adjustmentId: adjId,
+        }).catch(console.error);
+      }
 
       // Audit Log
       const aud: AuditLogItem = {
@@ -1454,6 +1507,8 @@ export default function App() {
                 canViewAllSectionsLive={canAccess('view_live_attendance_all_sections')}
                 currentUserDeptIds={currentUser.deptIds}
                 currentUserDeptName={currentUser.deptNameEn}
+                adjustments={adjustments}
+                onDecideAdjustment={handleDecideAdjustment}
                 onRequestAdjustment={handleOpenAdjustmentRequest}
                 onManualAttendanceSave={rec => {
                   const newAtt: AttendanceRecord = {

@@ -216,8 +216,9 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       times.sort((a, b) => a.min - b.min);
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
-      const shiftStartM = toMin(base.shiftStart) ?? 480;
-      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 10 ? earliest.min - shiftStartM : 0;
+      const customStart = emp?.schedule?.customShiftTimes?.[selectedDate]?.start;
+      const shiftStartM = toMin(customStart || base.shiftStart) ?? 480;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
       const isLate = lateMinutes > 0;
       const workedMinutes =
         earliest && latest

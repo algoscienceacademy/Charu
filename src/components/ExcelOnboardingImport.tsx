@@ -26,7 +26,7 @@ import {
   Highlighter,
 } from 'lucide-react';
 import { Employee, LeaveBalance, Locale } from '../types';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
 import { BANGLADESH_DISTRICTS } from '../data/districts';
 
 export interface ImportedExcelEmployee {
@@ -83,29 +83,8 @@ function excelSerialToIso(val: unknown, fallback = ''): string {
 }
 
 function mapDeptToSection(rawDept: string, sheetName: string): { nameEn: string; id: string } {
-  const candidates = [rawDept, sheetName]
-    .map(s => s.replace(/^Department\s*:\s*/i, '').trim())
-    .filter(Boolean);
-
-  for (const raw of candidates) {
-    const low = raw.toLowerCase();
-    if (low.includes('casting')) return { nameEn: 'Casting', id: 'casting' };
-    if (low.includes('spray')) return { nameEn: 'Spray & Inspection', id: 'spray-inspection' };
-    if (low.includes('mech')) return { nameEn: 'Mechanical', id: 'mechanical' };
-    if (low.includes('elect')) return { nameEn: 'Electrical', id: 'electrical' };
-    if (low.includes('body') || low.includes('glaze')) return { nameEn: 'Body & Glaze', id: 'body-glaze' };
-    if (low.includes('lab')) return { nameEn: 'Laboratory', id: 'laboratory' };
-    if (low.includes('sodium')) return { nameEn: 'Sodium Silicate', id: 'sodium-silicate' };
-    if (low.includes('final')) return { nameEn: 'Final Inspection', id: 'final-inspection' };
-    if (low === 'ho' || low.includes('head office')) return { nameEn: 'HO', id: 'ho' };
-
-    const exact = CHARU_FACTORY_SECTIONS.find(
-      s => s.nameEn.toLowerCase() === low || s.id.toLowerCase() === low
-    );
-    if (exact) return { nameEn: exact.nameEn, id: exact.id };
-  }
-
-  return { nameEn: 'Common', id: 'common' };
+  const sec = resolveOfficialSection(rawDept) || resolveOfficialSection(sheetName);
+  return { nameEn: sec.nameEn, id: sec.id };
 }
 
 function matchDistrict(rawDistrict: string): { districtId: string; divisionId: string } {

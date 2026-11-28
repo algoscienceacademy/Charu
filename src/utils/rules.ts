@@ -12,7 +12,7 @@ export interface Punch {
 export interface ShiftRule {
   start: string; // HH:mm
   end: string; // HH:mm
-  graceMinutes: number; // default 10
+  graceMinutes: number; // default 5
   workMinutes: number; // default 480
   breakMinutes: number; // default 60
   crossesMidnight?: boolean;
@@ -25,9 +25,9 @@ export function parseMinutesFromMidnight(timeStr: string): number {
 
 /**
  * ATT-2 & ATT-5: Late calculation rule.
- * Shift 08:00 with 10 min grace:
- * - 08:10 punch is Present
- * - 08:11 punch is Late (11 late minutes from shift start, shown in red)
+ * Shift 08:00 with 5 min grace:
+ * - 08:05 punch is Present
+ * - 08:06 punch is Late (6 late minutes from shift start, shown in red)
  */
 export function calculateAttendanceStatus(
   shift: ShiftRule,

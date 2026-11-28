@@ -90,6 +90,7 @@ export interface Employee {
     weeklyOffUpdatedBy?: string;
     dailyRoster?: Record<string, 'A' | 'B' | 'N' | 'G' | 'D/O'>;
     rosterSwapNotes?: Record<string, string>;
+    customShiftTimes?: Record<string, { start: string; end?: string; note?: string }>;
   };
   status: EmployeeStatus;
   separation?: {
@@ -218,6 +219,7 @@ export interface AttendanceRecord {
   adjustmentId?: string | null;
   manualEntry: boolean;
   locked: boolean;
+  isTyDuty?: boolean;
 }
 
 export interface AttendanceAdjustment {
@@ -226,7 +228,9 @@ export interface AttendanceAdjustment {
   empName: string;
   deptId: string;
   dateKey: string;
-  type: 'lateWithdrawal' | 'missingIn' | 'missingOut' | 'other';
+  fromDate?: string;
+  toDate?: string;
+  type: 'lateWithdrawal' | 'tyDuty' | 'missingIn' | 'missingOut' | 'other';
   requestedIn?: string | null;
   requestedOut?: string | null;
   reason: string;

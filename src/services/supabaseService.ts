@@ -441,6 +441,7 @@ function mapAttendanceRow(r: any): AttendanceRecord {
     adjustmentId: r.adjustment_id,
     manualEntry: r.manual_entry,
     locked: r.locked,
+    isTyDuty: Boolean(r.is_ty_duty || r.leave_type_id === 'TY'),
   };
 }
 
@@ -472,6 +473,7 @@ function toAttendanceDbRow(a: AttendanceRecord) {
     adjustment_id: a.adjustmentId || null,
     manual_entry: a.manualEntry,
     locked: a.locked,
+    is_ty_duty: Boolean(a.isTyDuty || a.leaveTypeId === 'TY'),
   };
 }
 
@@ -563,6 +565,8 @@ export async function fetchAdjustments(): Promise<AttendanceAdjustment[]> {
     empName: a.emp_name,
     deptId: a.dept_id,
     dateKey: a.date_key,
+    fromDate: a.from_date || a.date_key,
+    toDate: a.to_date || a.date_key,
     type: a.type,
     requestedIn: a.requested_in,
     requestedOut: a.requested_out,
@@ -585,6 +589,8 @@ export async function insertAdjustment(adj: AttendanceAdjustment) {
     emp_name: adj.empName,
     dept_id: adj.deptId,
     date_key: adj.dateKey,
+    from_date: adj.fromDate || adj.dateKey,
+    to_date: adj.toDate || adj.dateKey,
     type: adj.type,
     requested_in: adj.requestedIn || null,
     requested_out: adj.requestedOut || null,
@@ -598,6 +604,31 @@ export async function insertAdjustment(adj: AttendanceAdjustment) {
     decision_note: adj.decisionNote || null,
     created_at: adj.createdAt,
   });
+  if (error) throw error;
+}
+
+export async function upsertCustomShiftOverride(params: {
+  empId: string;
+  dateKey: string;
+  shiftStart: string;
+  shiftEnd?: string;
+  note?: string;
+  updatedBy?: string;
+}) {
+  const id = `cso-${params.empId}-${params.dateKey}`;
+  const { error } = await supabase.from('custom_shift_overrides').upsert(
+    {
+      id,
+      emp_id: params.empId,
+      date_key: params.dateKey,
+      shift_start: params.shiftStart,
+      shift_end: params.shiftEnd || '17:00',
+      note: params.note || null,
+      updated_by: params.updatedBy || null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'emp_id,date_key' }
+  );
   if (error) throw error;
 }
 

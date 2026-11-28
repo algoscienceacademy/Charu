@@ -1,8 +1,8 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * Charu Ceramic Industries Ltd — Master Factory Sections
- * Extracted directly from official company document: "All Section name.pdf"
+ * Charu Ceramic Industries Ltd — Centralized Official Master Sections (22 Sections)
+ * Single source of truth used across Onboarding, Excel Import, Attendance, Leave, Roster & Analytics.
  */
 
 export interface FactorySection {
@@ -11,180 +11,212 @@ export interface FactorySection {
   nameEn: string;
   nameBn: string;
   category: string;
+  aliases?: string[];
   descriptionEn?: string;
   descriptionBn?: string;
 }
 
 export const CHARU_FACTORY_SECTIONS: FactorySection[] = [
   {
-    id: 'ho',
-    code: 'SEC-00',
-    nameEn: 'HO',
-    nameBn: 'এইচও (হেড অফিস)',
-    category: 'Head Office',
-    descriptionEn: 'Head Office management, accounts, HR, admin, and corporate operations',
-    descriptionBn: 'হেড অফিস ব্যবস্থাপনা, হিসাব, এইচআর, প্রশাসন ও কর্পোরেট কার্যক্রম',
-  },
-  {
-    id: 'common',
+    id: 'hr-admin',
     code: 'SEC-01',
-    nameEn: 'Common',
-    nameBn: 'কমন (সাধারণ)',
-    category: 'General',
-    descriptionEn: 'Factory common operations and utility manpower',
-    descriptionBn: 'কারখানার সাধারণ কার্যপরিচালনা ও ইউটিলিটি জনবল',
-  },
-  {
-    id: 'body-glaze',
-    code: 'SEC-02',
-    nameEn: 'Body & Glaze',
-    nameBn: 'বডি ও গ্লেজ',
-    category: 'Production',
-    descriptionEn: 'Body preparation, slip formulation, and glaze preparation',
-    descriptionBn: 'বডি প্রস্তুতকরণ, স্লিপ ফর্মুলেশন এবং গ্লেজ মিশ্রণ প্রস্তুত',
-  },
-  {
-    id: 'iqc',
-    code: 'SEC-03',
-    nameEn: 'IQC',
-    nameBn: 'আইকিউসি (ইনকামিং কোয়ালিটি কন্ট্রোল)',
-    category: 'Quality',
-    descriptionEn: 'Incoming raw material quality control & testing',
-    descriptionBn: 'ইনকামিং কাঁচামাল মান নিয়ন্ত্রণ ও ল্যাব টেস্টিং',
-  },
-  {
-    id: 'casting',
-    code: 'SEC-04',
-    nameEn: 'Casting',
-    nameBn: 'কাস্টিং',
-    category: 'Production',
-    descriptionEn: 'High pressure & manual greenware sanitary casting',
-    descriptionBn: 'হাই প্রেশার ও ম্যানুয়াল কাস্টিং ও মোল্ডিং লাইন',
-  },
-  {
-    id: 'delivery',
-    code: 'SEC-05',
-    nameEn: 'Delivery',
-    nameBn: 'ডেলিভারি',
-    category: 'Logistics',
-    descriptionEn: 'Finished goods dispatch, shipment, and customer delivery',
-    descriptionBn: 'তৈরি পণ্য লোডিং, চালান ও গ্রাহক ডেলিভারি',
-  },
-  {
-    id: 'electrical',
-    code: 'SEC-06',
-    nameEn: 'Electrical',
-    nameBn: 'ইলেকট্রিক্যাল',
-    category: 'Engineering',
-    descriptionEn: 'Substation, electrical distribution, wiring, and automation',
-    descriptionBn: 'সাব-স্টেশন, বিদ্যুৎ বিতরণ, প্যানেল ও কারখানা অটোমেশন',
-  },
-  {
-    id: 'tqa',
-    code: 'SEC-07',
-    nameEn: 'TQA',
-    nameBn: 'টিকিউএ (টোটাল কোয়ালিটি অ্যাসুরেন্স)',
-    category: 'Quality',
-    descriptionEn: 'Total quality assurance across all stages of production',
-    descriptionBn: 'উৎপাদনের সকল ধাপে সামগ্রিক গুণগত মান নিশ্চিতকরণ',
-  },
-  {
-    id: 'final-inspection',
-    code: 'SEC-08',
-    nameEn: 'Final Inspection',
-    nameBn: 'ফাইনাল ইন্সপেকশন',
-    category: 'Quality',
-    descriptionEn: 'Post-firing acoustic, hydrostatic, and visual inspection',
-    descriptionBn: 'ফায়ারিং পরবর্তী সাউন্ড টেস্ট, ফ্লাশিং টেস্ট ও গ্রেডিং',
-  },
-  {
-    id: 'kiln',
-    code: 'SEC-09',
-    nameEn: 'Kiln',
-    nameBn: 'কিলন (চুল্লি)',
-    category: 'Production',
-    descriptionEn: 'Tunnel and shuttle kiln operations, temperature firing curves',
-    descriptionBn: 'টানেল ও শাটল কিলন অপারেশন, তাপমাত্রা নিয়ন্ত্রণ ও ফায়ারিং',
-  },
-  {
-    id: 'mechanical',
-    code: 'SEC-10',
-    nameEn: 'Mechanical',
-    nameBn: 'মেকানিক্যাল',
-    category: 'Engineering',
-    descriptionEn: 'Plant mechanical maintenance, ball mills, pumps, and tooling',
-    descriptionBn: 'প্ল্যান্ট মেকানিক্যাল রক্ষণাবেক্ষণ, বল মিল, পাম্প ও হাইড্রোলিক',
-  },
-  {
-    id: 'mold',
-    code: 'SEC-11',
-    nameEn: 'Mold',
-    nameBn: 'মোল্ড',
-    category: 'Tooling',
-    descriptionEn: 'Plaster of Paris and resin mold casting and reproduction',
-    descriptionBn: 'প্লাস্টার অফ প্যারিস ও রেজিন মোল্ড প্রস্তুত ও প্রতিস্থাপন',
-  },
-  {
-    id: 'model',
-    code: 'SEC-12',
-    nameEn: 'Model',
-    nameBn: 'মডেল',
-    category: 'Design & Tooling',
-    descriptionEn: 'Master model design, sculpting, and product development',
-    descriptionBn: 'মাস্টার মডেল তৈরি, ভাস্কর্য ডিজাইন ও নমুনা উদ্ভাবন',
-  },
-  {
-    id: 'laboratory',
-    code: 'SEC-13',
-    nameEn: 'Laboratory',
-    nameBn: 'ল্যাবরেটরি',
-    category: 'R&D',
-    descriptionEn: 'Chemical analysis, viscosity, shrinkage, and water absorption',
-    descriptionBn: 'রাসায়নিক বিশ্লেষণ, ভিসকোসিটি, সংকোচন ও পানি শোষণ পরীক্ষা',
-  },
-  {
-    id: 'security',
-    code: 'SEC-14',
-    nameEn: 'Security',
-    nameBn: 'সিকিউরিটি',
+    nameEn: 'HR and Admin',
+    nameBn: 'এইচআর ও এডমিন',
     category: 'Admin',
-    descriptionEn: 'Plant perimeter physical security and biometric gate control',
-    descriptionBn: 'কারখানা নিরাপত্তা প্রহরা, গেট পাস ও বায়োমেট্রিক গেট নিয়ন্ত্রণ',
+    aliases: ['hr & admin', 'hr and admin', 'admin', 'hr', 'ho'],
   },
   {
-    id: 'spray-inspection',
-    code: 'SEC-15',
-    nameEn: 'Spray & Inspection',
-    nameBn: 'স্প্রে ও ইন্সপেকশন',
-    category: 'Production',
-    descriptionEn: 'Automated robot and manual glaze spraying and surface checks',
-    descriptionBn: 'রোবটিক ও ম্যানুয়াল গ্লেজ স্প্রে এবং প্রাক-ফায়ারিং ইন্সপেকশন',
+    id: 'accounts',
+    code: 'SEC-02',
+    nameEn: 'Accounts',
+    nameBn: 'অ্যাকাউন্টস (হিসাব)',
+    category: 'Finance',
+    aliases: ['accounts', 'accounts & finance'],
   },
   {
-    id: 'sodium-silicate',
-    code: 'SEC-16',
-    nameEn: 'Sodium Silicate',
-    nameBn: 'সোডিয়াম সিলিকেট',
-    category: 'Chemical',
-    descriptionEn: 'Sodium silicate synthesis, dissolution, and deflocculant feed',
-    descriptionBn: 'সোডিয়াম সিলিকেট দ্রবণ প্রস্তুত ও কাস্টিং স্লিপে সরবরাহ',
+    id: 'vat',
+    code: 'SEC-03',
+    nameEn: 'VAT',
+    nameBn: 'ভ্যাট (VAT)',
+    category: 'Finance',
+    aliases: ['vat'],
+  },
+  {
+    id: 'operation',
+    code: 'SEC-04',
+    nameEn: 'Operation',
+    nameBn: 'অপারেশন',
+    category: 'Operations',
+    aliases: ['operation', 'operations'],
   },
   {
     id: 'store',
-    code: 'SEC-17',
+    code: 'SEC-05',
     nameEn: 'Store',
     nameBn: 'স্টোর',
     category: 'Supply Chain',
-    descriptionEn: 'Spare parts, chemicals, packaging materials, and stock control',
-    descriptionBn: 'যন্ত্রাংশ, কাঁচামাল, কেমিক্যাল ও প্যাকেজিং উপকরণ স্টোর',
+    aliases: ['store'],
+  },
+  {
+    id: 'casting-manual',
+    code: 'SEC-06',
+    nameEn: 'Casting Manual',
+    nameBn: 'কাস্টিং (ম্যানুয়াল)',
+    category: 'Production',
+    aliases: ['casting manual', 'casting(manual)', 'casting', 'casting & moulding'],
+  },
+  {
+    id: 'hpc',
+    code: 'SEC-07',
+    nameEn: 'HPC',
+    nameBn: 'এইচপিসি (HPC)',
+    category: 'Production',
+    aliases: ['hpc', 'casting(hpc)', 'casting hpc'],
+  },
+  {
+    id: 'kiln',
+    code: 'SEC-08',
+    nameEn: 'Kiln',
+    nameBn: 'কিলন (চুল্লি)',
+    category: 'Production',
+    aliases: ['kiln', 'kiln & firing'],
+  },
+  {
+    id: 'model',
+    code: 'SEC-09',
+    nameEn: 'Model',
+    nameBn: 'মডেল',
+    category: 'Design & Tooling',
+    aliases: ['model'],
+  },
+  {
+    id: 'mold',
+    code: 'SEC-10',
+    nameEn: 'Mold',
+    nameBn: 'মোল্ড',
+    category: 'Tooling',
+    aliases: ['mold', 'mould'],
+  },
+  {
+    id: 'inspection-spray',
+    code: 'SEC-11',
+    nameEn: 'Inspection & Spray',
+    nameBn: 'ইন্সপেকশন ও স্প্রে',
+    category: 'Production',
+    aliases: ['inspection & spray', 'inspection and spray', 'spray & inspection', 'spray', 'spray inspection booth', 'glazing'],
+  },
+  {
+    id: 'iqc',
+    code: 'SEC-12',
+    nameEn: 'IQC',
+    nameBn: 'আইকিউসি (IQC)',
+    category: 'Quality',
+    aliases: ['iqc', 'i q c'],
+  },
+  {
+    id: 'tqa',
+    code: 'SEC-13',
+    nameEn: 'TQA',
+    nameBn: 'টিকিউএ (TQA)',
+    category: 'Quality',
+    aliases: ['tqa'],
+  },
+  {
+    id: 'mechanical',
+    code: 'SEC-14',
+    nameEn: 'Mechanical',
+    nameBn: 'মেকানিক্যাল',
+    category: 'Engineering',
+    aliases: ['mechanical', 'mech', 'maintenance'],
+  },
+  {
+    id: 'electrical',
+    code: 'SEC-15',
+    nameEn: 'Electrical',
+    nameBn: 'ইলেকট্রিক্যাল',
+    category: 'Engineering',
+    aliases: ['electrical', 'elect.', 'elect'],
+  },
+  {
+    id: 'delivery',
+    code: 'SEC-16',
+    nameEn: 'Delivery (Stock and Distribution)',
+    nameBn: 'ডেলিভারি (স্টক ও ডিস্ট্রিবিউশন)',
+    category: 'Logistics',
+    aliases: ['delivery (stock and distribution)', 'deliver (stock and distribution)', 'delivery', 'stock and distribution', 'stock & distribution', 'logistics'],
+  },
+  {
+    id: 'sodium-silicate',
+    code: 'SEC-17',
+    nameEn: 'Sodium Silicate',
+    nameBn: 'সোডিয়াম সিলিকেট',
+    category: 'Chemical',
+    aliases: ['sodium silicate'],
+  },
+  {
+    id: 'security',
+    code: 'SEC-18',
+    nameEn: 'Security',
+    nameBn: 'সিকিউরিটি',
+    category: 'Admin',
+    aliases: ['security', 'sequrity'],
   },
   {
     id: 'vehicle',
-    code: 'SEC-18',
+    code: 'SEC-19',
     nameEn: 'Vehicle',
     nameBn: 'ভেহিক্যাল (যানবাহন)',
     category: 'Transport',
-    descriptionEn: 'Factory transport fleet, forklifts, trucks, and driver team',
-    descriptionBn: 'কারখানা পরিবহন বহর, ফর্ক-লিফট, ট্রাক ও ড্রাইভার দল',
+    aliases: ['vehicle'],
+  },
+  {
+    id: 'lab-body-glaze',
+    code: 'SEC-20',
+    nameEn: 'Laboratory, Body & Glaze',
+    nameBn: 'ল্যাবরেটরি, বডি ও গ্লেজ',
+    category: 'R&D & Production',
+    aliases: ['laboratory, body & glaze', 'laboratory', 'lab', 'body & glaze', 'body', 'r & d'],
+  },
+  {
+    id: 'final-inspection',
+    code: 'SEC-21',
+    nameEn: 'Final Inspection',
+    nameBn: 'ফাইনাল ইন্সপেকশন',
+    category: 'Quality',
+    aliases: ['final inspection', 'sorting & packing', 'packing'],
+  },
+  {
+    id: 'common',
+    code: 'SEC-22',
+    nameEn: 'Common',
+    nameBn: 'কমন (সাধারণ)',
+    category: 'General',
+    aliases: ['common', 'general'],
   },
 ];
+
+/**
+ * Resolve any raw section/department name or uploaded Excel sheet name
+ * to the canonical official FactorySection.
+ */
+export function resolveOfficialSection(raw?: string | null): FactorySection {
+  const clean = (raw || '').replace(/^Department\s*:\s*/i, '').trim().toLowerCase();
+  if (!clean) return CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
+
+  const exact = CHARU_FACTORY_SECTIONS.find(
+    s =>
+      s.id.toLowerCase() === clean ||
+      s.nameEn.toLowerCase() === clean ||
+      s.nameBn === (raw || '').trim() ||
+      (s.aliases || []).some(a => a === clean)
+  );
+  if (exact) return exact;
+
+  const partial = CHARU_FACTORY_SECTIONS.find(
+    s =>
+      s.nameEn.toLowerCase().includes(clean) ||
+      clean.includes(s.nameEn.toLowerCase()) ||
+      (s.aliases || []).some(a => clean.includes(a) || a.includes(clean))
+  );
+  return partial || CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
+}

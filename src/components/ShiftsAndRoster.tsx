@@ -29,6 +29,7 @@ import {
 import { Employee, Holiday, Locale, Role, Shift } from '../types';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { formatLocalizedDate, toBanglaDigits } from '../data/translations';
+import { upsertCustomShiftOverride } from '../services/supabaseService';
 
 type RosterCode = 'A' | 'B' | 'N' | 'G' | 'D/O';
 
@@ -388,6 +389,56 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
   const [replacementEmpId, setReplacementEmpId] = useState('');
   const [swapReason, setSwapReason] = useState('');
   const [swapSuccess, setSwapSuccess] = useState<string | null>(null);
+
+  // Custom Shift Time by Date state
+  const [customShiftStart, setCustomShiftStart] = useState('09:00');
+  const [customShiftEnd, setCustomShiftEnd] = useState('18:00');
+  const [customShiftNote, setCustomShiftNote] = useState('');
+  const [customShiftSuccess, setCustomShiftSuccess] = useState<string | null>(null);
+
+  const handleSaveCustomShiftTime = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetEmp = scopedEmployees.find(emp => emp.empId === swapEmpId);
+    if (!targetEmp) return;
+
+    const nextCustomTimes = {
+      ...(targetEmp.schedule?.customShiftTimes || {}),
+      [swapDate]: {
+        start: customShiftStart,
+        end: customShiftEnd,
+        note: customShiftNote.trim() || undefined,
+      },
+    };
+    const updatedEmp: Employee = {
+      ...targetEmp,
+      schedule: {
+        ...targetEmp.schedule,
+        customShiftTimes: nextCustomTimes,
+        weeklyOffUpdatedBy: currentEmpId || currentRole,
+      },
+    };
+
+    if (onUpdateEmployeeSchedule) {
+      onUpdateEmployeeSchedule(updatedEmp);
+    } else if (onBulkUpdateEmployees) {
+      onBulkUpdateEmployees([updatedEmp]);
+    }
+    upsertCustomShiftOverride({
+      empId: targetEmp.empId,
+      dateKey: swapDate,
+      shiftStart: customShiftStart,
+      shiftEnd: customShiftEnd,
+      note: customShiftNote.trim(),
+      updatedBy: currentEmpId || currentRole,
+    }).catch(console.error);
+
+    setCustomShiftSuccess(
+      locale === 'bn'
+        ? `${swapDate} তারিখের জন্য #${targetEmp.empId} (${targetEmp.nameEn}) এর শিফট শুরু ${customShiftStart} সেট হয়েছে (৫ মি. গ্রেস প্রযোজ্য)।`
+        : `Custom shift start ${customShiftStart} saved for #${targetEmp.empId} on ${swapDate} (5m grace applies).`
+    );
+    setCustomShiftNote('');
+  };
 
   const swapEmployeeCandidates = useMemo(() => {
     const q = swapSearch.trim().toLowerCase();
@@ -1253,6 +1304,69 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
               {locale === 'bn' ? 'ম্যানুয়াল রোস্টার সংরক্ষণ করুন' : 'Save Manual Roster Update'}
             </button>
           </form>
+
+          {/* CUSTOM SHIFT TIME BY DATE OVERRIDE */}
+          <div className="pt-6 mt-6 border-t border-[#EDE4DC] space-y-4">
+            <div>
+              <h4 className="text-sm font-extrabold text-[#2A1A1B] flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#EC1C24]" />
+                <span>
+                  {locale === 'bn'
+                    ? 'তারিখ অনুযায়ী কাস্টম শিফট সময় নির্ধারণ (Custom Shift Time by Date)'
+                    : 'Custom Shift Time Override by Date'}
+                </span>
+              </h4>
+              <p className="text-xs text-[#8C7B7C] mt-0.5">
+                {locale === 'bn'
+                  ? 'ডিফল্ট শিফট পরিবর্তন না করেই নির্দিষ্ট তারিখে (যেমন শনিবার ০৮:০০ এর বদলে ০৯:০০) শিফট শুরুর সময় সেট করুন।'
+                  : 'Override shift start time for a specific date (e.g. 09:00 instead of 08:00 on Saturday) without changing default shift.'}
+              </p>
+            </div>
+
+            {customShiftSuccess && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-xl text-xs font-bold">
+                {customShiftSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveCustomShiftTime} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'তারিখ' : 'Date'}</label>
+                <input
+                  type="date"
+                  value={swapDate}
+                  onChange={e => setSwapDate(e.target.value)}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'শুরুর সময়' : 'Start Time'}</label>
+                <input
+                  type="time"
+                  value={customShiftStart}
+                  onChange={e => setCustomShiftStart(e.target.value)}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'শেষের সময়' : 'End Time'}</label>
+                <input
+                  type="time"
+                  value={customShiftEnd}
+                  onChange={e => setCustomShiftEnd(e.target.value)}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                />
+              </div>
+              <div className="flex flex-col justify-end">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 bg-[#0D0D0D] hover:bg-slate-800 text-white rounded-xl font-extrabold cursor-pointer"
+                >
+                  {locale === 'bn' ? 'কাস্টম শিফট সেভ' : 'Save Custom Time'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

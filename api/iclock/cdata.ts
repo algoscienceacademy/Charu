@@ -75,10 +75,10 @@ export default async function handler(req: any, res: any) {
         const statusCode = Number.isFinite(Number(parts[2])) ? Number(parts[2]) : 0;
         const id = `zk-${sn}-${pin}-${punchTime.replace(/[^0-9]/g, '')}`;
 
-        // Look up employee
+        // Look up employee (including custom shift overrides on dateKey)
         const { data: emps } = await supabase
           .from('employees')
-          .select('emp_id, name_en, name_bn, dept_id, section_id')
+          .select('emp_id, name_en, name_bn, dept_id, section_id, data')
           .or(`emp_id.eq.${pin},device_code.eq.${pin}`)
           .limit(1);
 
@@ -87,6 +87,11 @@ export default async function handler(req: any, res: any) {
         const resolvedEmpName = emp?.name_en || `Employee #${pin}`;
         const resolvedDeptId = emp?.dept_id || 'casting';
         const resolvedSectionId = emp?.section_id || 'line-1';
+
+        const customOverrideStart: string | undefined =
+          emp?.data?.schedule?.customShiftTimes?.[dateKey]?.start;
+        const effectiveShiftStart = customOverrideStart || '08:00';
+        const shiftStartMin = toMinutes(effectiveShiftStart) || 480;
 
         // 1. Insert biometric log
         await supabase.from('biometric_logs').upsert({
@@ -112,8 +117,7 @@ export default async function handler(req: any, res: any) {
           .limit(1);
 
         const punchMin = toMinutes(timeHHMM);
-        const shiftStartMin = 480; // 08:00
-        const lateMin = punchMin > shiftStartMin + 10 ? punchMin - shiftStartMin : 0;
+        const lateMin = punchMin > shiftStartMin + 5 ? punchMin - shiftStartMin : 0;
         const isLate = lateMin > 0;
 
         if (!existingLogs || existingLogs.length === 0) {

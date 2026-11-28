@@ -45,8 +45,15 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const [type, setType] = useState<'lateWithdrawal' | 'missingIn' | 'missingOut' | 'other'>(
-    'lateWithdrawal'
+  const isAbsentTarget = targetRecord?.status === 'absent';
+  const [type, setType] = useState<'lateWithdrawal' | 'tyDuty' | 'missingIn' | 'missingOut' | 'other'>(
+    isAbsentTarget ? 'tyDuty' : 'lateWithdrawal'
+  );
+  const [fromDate, setFromDate] = useState<string>(
+    targetRecord?.dateKey || new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
+  const [toDate, setToDate] = useState<string>(
+    targetRecord?.dateKey || new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10)
   );
   const [requestedTime, setRequestedTime] = useState<string>('08:00');
   const [reason, setReason] = useState<string>('');
@@ -61,17 +68,20 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
     }
 
     setIsSubmitting(true);
+    const effectiveDate = targetRecord?.dateKey || fromDate || new Date().toISOString().slice(0, 10);
     onSubmitRequest({
       empId: targetRecord?.empId || '',
       empName: targetRecord?.empName || 'Employee',
       deptId: targetRecord?.deptId || 'general',
-      dateKey: targetRecord?.dateKey || new Date().toISOString().slice(0, 10),
+      dateKey: effectiveDate,
+      fromDate: type === 'tyDuty' ? fromDate : effectiveDate,
+      toDate: type === 'tyDuty' ? (toDate >= fromDate ? toDate : fromDate) : effectiveDate,
       type,
       requestedIn: requestedTime,
       reason,
       status: 'pending',
       approverRole: 'hod',
-      approverEmpId: '10003', // Engr Tariqul Islam
+      approverEmpId: '10003',
       createdAt: new Date().toISOString(),
     });
     setIsSubmitting(false);
@@ -139,6 +149,11 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
                       ? 'দেরি প্রত্যাহার (Late Arrival Withdrawal)'
                       : 'Late Arrival Withdrawal'}
                   </option>
+                  <option value="tyDuty">
+                    {locale === 'bn'
+                      ? 'টিওয়াই ডিউটি — কারখানার বাইরে কাজ (TY Duty)'
+                      : 'TY Duty — Out-of-Factory Duty (Absent → TY)'}
+                  </option>
                   <option value="missingIn">
                     {locale === 'bn' ? 'ইন পাঞ্চ মিসিং (Missing IN Punch)' : 'Missing IN Punch'}
                   </option>
@@ -149,18 +164,45 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
                 </select>
               </div>
 
-              {/* Correct Time */}
-              <div>
-                <label className="block font-bold text-[#2A1A1B] mb-1">
-                  {locale === 'bn' ? 'প্রকৃত বা দাবিকৃত সময়' : 'Requested / Correct Time'}
-                </label>
-                <input
-                  type="time"
-                  value={requestedTime}
-                  onChange={e => setRequestedTime(e.target.value)}
-                  className="w-full p-2.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none"
-                />
-              </div>
+              {type === 'tyDuty' ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-[#2A1A1B] mb-1">
+                      {locale === 'bn' ? 'শুরুর তারিখ (Start Date)' : 'Start Date'}
+                    </label>
+                    <input
+                      type="date"
+                      value={fromDate}
+                      onChange={e => setFromDate(e.target.value)}
+                      className="w-full p-2.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-[#2A1A1B] mb-1">
+                      {locale === 'bn' ? 'শেষ তারিখ (End Date)' : 'End Date'}
+                    </label>
+                    <input
+                      type="date"
+                      value={toDate}
+                      min={fromDate}
+                      onChange={e => setToDate(e.target.value)}
+                      className="w-full p-2.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-bold text-[#2A1A1B] mb-1">
+                    {locale === 'bn' ? 'প্রকৃত বা দাবিকৃত সময়' : 'Requested / Correct Time'}
+                  </label>
+                  <input
+                    type="time"
+                    value={requestedTime}
+                    onChange={e => setRequestedTime(e.target.value)}
+                    className="w-full p-2.5 bg-white border border-[#EDE4DC] rounded-xl text-xs text-[#2A1A1B] focus:outline-none"
+                  />
+                </div>
+              )}
 
               {/* Reason */}
               <div>

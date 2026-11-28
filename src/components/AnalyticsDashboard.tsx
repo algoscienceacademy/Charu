@@ -162,9 +162,11 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       times.sort((a, b) => a.min - b.min);
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
-      const shiftStartM = toMin(base.shiftStart) ?? 480;
+      const matchedEmp = scopedEmployees.find(e => e.empId === base.empId);
+      const customStart = matchedEmp?.schedule?.customShiftTimes?.[base.dateKey]?.start;
+      const shiftStartM = toMin(customStart || base.shiftStart) ?? 480;
       const shiftEndM = toMin(base.shiftEnd) ?? 1020;
-      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 10 ? earliest.min - shiftStartM : 0;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
       const otMinutes = Math.max(maxOt, latest && latest.min > shiftEndM ? latest.min - shiftEndM : 0, 0);
       const workedMinutes =
         earliest && latest

@@ -41,7 +41,7 @@ interface ExcelAttendanceDatabaseProps {
   onSelectDayRecord?: (record: AttendanceRecord) => void;
 }
 
-type DayCode = 'P' | 'A' | 'D/O' | 'EL' | 'CL' | 'SL' | 'FL' | 'LWP' | 'H' | '-' | '';
+type DayCode = 'P' | 'TY' | 'A' | 'D/O' | 'EL' | 'CL' | 'SL' | 'FL' | 'LWP' | 'H' | '-' | '';
 
 type ProfileColumnKey =
   | 'photo'
@@ -321,7 +321,11 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
         let tooltip = `${emp.nameEn} (${dateKey})`;
 
         if (rec) {
-          if (rec.status === 'present' || rec.inAt) {
+          if (rec.isTyDuty || rec.leaveTypeId === 'TY') {
+            code = 'TY';
+            presentDays++;
+            tooltip = `${dateKey}: TY Duty (Out-of-Factory Present)`;
+          } else if (rec.status === 'present' || rec.inAt) {
             code = 'P';
             presentDays++;
             isLate = Boolean(rec.isLate && !rec.adjusted);
@@ -785,6 +789,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
 
   const getCellStyle = (code: DayCode, isLate?: boolean) => {
     switch (code) {
+      case 'TY':
+        return 'bg-cyan-100 text-cyan-900 font-extrabold border-cyan-300';
       case 'P':
         return isLate
           ? 'bg-amber-100 text-amber-900 font-extrabold border-amber-300'
