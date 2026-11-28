@@ -523,7 +523,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionMap = {
  * Maps system Role into one of the 3 primary hierarchy levels: admin, hod, employee
  */
 export function getHierarchyRole(role: Role): HierarchyRole {
-  if (['superAdmin', 'hrManager', 'hrExecutive'].includes(role)) {
+  if (['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive'].includes(role)) {
     return 'admin';
   }
   if (['hod', 'supervisor'].includes(role)) {

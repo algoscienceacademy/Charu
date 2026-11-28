@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { AttendanceRecord, Employee, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
+import { AttendanceRecord, Employee, LeaveApprovalStep, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
 import { formatLocalizedDate, formatLocalizedNumber, toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { calculateLeaveAvailability } from '../utils/rules';
@@ -68,8 +68,10 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   canViewAllLeaveBalances,
 }) => {
   const isHR = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
+  const isPM = currentRole === 'productionManager';
+  const isGM = currentRole === 'gm';
   const isHod = ['hod', 'supervisor'].includes(currentRole);
-  const isManager = isHR || isHod;
+  const isManager = isHR || isPM || isGM || isHod;
   const showApprovals = canApproveLeave !== undefined ? canApproveLeave : isManager;
   const showApply = canApplyLeave !== undefined ? canApplyLeave : true;
   const showAllQuotas = canViewAllLeaveBalances !== undefined ? canViewAllLeaveBalances : isManager;
@@ -195,6 +197,27 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
     }
 
     const emp = employees.find(e => e.empId === applyEmpId);
+    const applicantRole = emp?.accessTag === 'hod' || (emp?.employment?.designationName || '').toLowerCase().includes('head')
+      ? 'hod'
+      : currentRole === 'hod'
+      ? 'hod'
+      : 'employee';
+
+    // Chain Rule:
+    // If HOD applies: Level 1: PM, Level 2: HR, Level 3: GM (Final)
+    // If Employee applies: Level 1: HOD, Level 2: HR (Final)
+    const chain: LeaveApprovalStep[] =
+      applicantRole === 'hod'
+        ? [
+            { level: 1, role: 'productionManager', approverEmpId: '10002', status: 'pending' },
+            { level: 2, role: 'hrManager', approverEmpId: '10001', status: 'pending' },
+            { level: 3, role: 'gm', approverEmpId: '10000', status: 'pending' },
+          ]
+        : [
+            { level: 1, role: 'hod', approverEmpId: '10003', status: 'pending' },
+            { level: 2, role: 'hrManager', approverEmpId: '10001', status: 'pending' },
+          ];
+
     onApplyLeave({
       empId: applyEmpId,
       empName: emp ? emp.nameEn : 'Employee',
@@ -208,13 +231,9 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
       totalDays: requestedDays,
       reason,
       status: 'pending',
-      chain: [
-        { level: 1, role: 'supervisor', approverEmpId: '10012', status: 'pending' },
-        { level: 2, role: 'hod', approverEmpId: '10003', status: 'pending' },
-        { level: 3, role: 'hrManager', approverEmpId: '10001', status: 'pending' },
-      ],
+      chain,
       currentLevel: 1,
-      pendingApproverEmpIds: ['10012'],
+      pendingApproverEmpIds: [chain[0].role],
       appliedBy: currentEmpId,
       appliedAt: new Date().toISOString(),
       attendanceFilled: false,
@@ -227,7 +246,39 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
 
   // Filter requests
   const myRequests = leaveRequests.filter(r => r.empId === currentEmpId);
-  const pendingApprovals = leaveRequests.filter(r => r.status === 'pending' || r.status === 'processing');
+  // Filter requests pending current role's turn
+  const pendingApprovals = useMemo(() => {
+    return leaveRequests.filter(r => {
+      if (r.status !== 'pending' && r.status !== 'processing') return false;
+      const currentStep = r.chain.find(s => s.level === r.currentLevel);
+      if (!currentStep) return false;
+
+      // SuperAdmin can approve any level
+      if (currentRole === 'superAdmin') return true;
+
+      // PM approves level when step.role is productionManager
+      if (isPM) return currentStep.role === 'productionManager';
+
+      // GM approves level when step.role is gm
+      if (isGM) return currentStep.role === 'gm';
+
+      // HR approves when step.role is hrManager
+      if (isHR) return currentStep.role === 'hrManager';
+
+      // HOD approves when step.role is hod (for their department)
+      if (isHod && currentStep.role === 'hod') {
+        if (hodAllowedTokens.length === 0) return true;
+        const emp = employees.find(e => e.empId === r.empId);
+        if (!emp) return false;
+        const hay = [emp.employment?.sectionId, emp.employment?.sectionName, emp.employment?.deptId, emp.employment?.deptName]
+          .filter(Boolean)
+          .map(s => String(s).toLowerCase());
+        return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+      }
+
+      return false;
+    });
+  }, [leaveRequests, currentRole, isPM, isGM, isHR, isHod, hodAllowedTokens, employees]);
 
   return (
     <div className="space-y-6">
@@ -360,7 +411,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                             L{step.level}
                           </span>
                           <span className="text-[10px] font-medium text-[#8C7B7C] capitalize mt-0.5">
-                            {step.role === 'hrManager' ? 'HR' : step.role}
+                            {step.role === 'hrManager'
+                              ? 'HR'
+                              : step.role === 'productionManager'
+                              ? 'PM'
+                              : step.role === 'gm'
+                              ? 'GM'
+                              : step.role.toUpperCase()}
                           </span>
                         </div>
                       ))}

@@ -26,7 +26,7 @@ import {
   ShieldAlert,
   Lock,
 } from 'lucide-react';
-import { Employee, Holiday, Locale, Role, Shift } from '../types';
+import { Employee, Holiday, Locale, Role, Shift, DayOffRequest } from '../types';
 import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
 import { formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { upsertCustomShiftOverride } from '../services/supabaseService';
@@ -86,8 +86,11 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
   onUpdateEmployeeSchedule,
 }) => {
   const isAdmin = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
+  const isPM = currentRole === 'productionManager';
+  const isGM = currentRole === 'gm';
   const isHod = ['hod', 'supervisor'].includes(currentRole);
-  const isEmployeeOnly = !isAdmin && !isHod;
+  const isEmployeeOnly = !isAdmin && !isPM && !isGM && !isHod;
+  const canDirectlyUpdateDayOff = isAdmin || isHod;
 
   const bdToday = useMemo(() => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10), []);
   const [tab, setTab] = useState<'weeklyOff' | 'rosterUpload' | 'manualSwap' | 'shiftsHolidays'>('weeklyOff');
@@ -133,12 +136,103 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     return [];
   }, [employees, isAdmin, isHod, hodAllowedTokens, currentEmpId]);
 
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
   // Tab 1: ID + Section Search for Weekly Off & Date-Wise Roster Summary
   const [searchQuery, setSearchQuery] = useState('');
   const [sectionFilter, setSectionFilter] = useState('all');
   const [selectedRosterEmpId, setSelectedRosterEmpId] = useState<string>('');
   const [rosterFromDate, setRosterFromDate] = useState<string>(`${bdToday.slice(0, 7)}-01`);
   const [rosterToDate, setRosterToDate] = useState<string>(bdToday);
+
+  // Day-Off Application System (HOD -> PM -> HR)
+  const [dayOffRequests, setDayOffRequests] = useState<DayOffRequest[]>(() => {
+    try {
+      const saved = localStorage.getItem('charu_dayoff_requests_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveDayOffRequests = (updated: DayOffRequest[]) => {
+    setDayOffRequests(updated);
+    try {
+      localStorage.setItem('charu_dayoff_requests_v1', JSON.stringify(updated));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const [showHodDayOffModal, setShowHodDayOffModal] = useState(false);
+  const [hodReqWeekday, setHodReqWeekday] = useState<number>(5);
+  const [hodReqReason, setHodReqReason] = useState<string>('');
+
+  const pendingDayOffRequests = useMemo(() => {
+    return dayOffRequests.filter(req => {
+      if (req.status !== 'pending') return false;
+      if (currentRole === 'superAdmin') return true;
+      const step = req.chain.find(s => s.level === req.currentLevel);
+      if (!step) return false;
+      if (isPM && step.role === 'productionManager') return true;
+      if (isAdmin && step.role === 'hrManager') return true;
+      return false;
+    });
+  }, [dayOffRequests, currentRole, isPM, isAdmin]);
+
+  const handleApplyHodDayOff = (e: React.FormEvent) => {
+    e.preventDefault();
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    const newReq: DayOffRequest = {
+      id: `do-req-${Date.now()}`,
+      empId: currentEmpId,
+      empName: selfEmp ? selfEmp.nameEn : `HOD #${currentEmpId}`,
+      deptId: selfEmp?.employment?.deptId || 'hod',
+      currentWeekday: selfEmp?.schedule?.weeklyOff?.weekday ?? 5,
+      requestedWeekday: hodReqWeekday,
+      reason: hodReqReason.trim() || 'HOD Weekly-Off Update Request',
+      applicantRole: currentRole,
+      chain: [
+        { level: 1, role: 'productionManager', status: 'pending' },
+        { level: 2, role: 'hrManager', status: 'pending' },
+      ],
+      currentLevel: 1,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    saveDayOffRequests([newReq, ...dayOffRequests]);
+    setShowHodDayOffModal(false);
+    setHodReqReason('');
+    alert(locale === 'bn' ? 'এইচওডি ডে-অফ পরিবর্তনের আবেদন প্রোডাকশন ম্যানেজারের কাছে জমা হয়েছে।' : 'HOD Day-Off change submitted to Production Manager.');
+  };
+
+  const handleDecideDayOffRequest = (reqId: string, decision: 'approved' | 'rejected') => {
+    const updated = dayOffRequests.map(r => {
+      if (r.id !== reqId) return r;
+      const updatedChain = r.chain.map(s => {
+        if (s.level === r.currentLevel) {
+          return { ...s, status: decision, at: new Date().toISOString() };
+        }
+        return s;
+      });
+      const maxLvl = Math.max(...r.chain.map(s => s.level), 1);
+      const isFinal = r.currentLevel >= maxLvl || decision === 'rejected';
+      const newStatus = decision === 'rejected' ? 'rejected' : isFinal ? 'approved' : 'pending';
+      const nextLvl = isFinal ? r.currentLevel : r.currentLevel + 1;
+
+      if (isFinal && decision === 'approved') {
+        onUpdateWeeklyOff(r.empId, r.requestedWeekday);
+      }
+
+      return {
+        ...r,
+        chain: updatedChain,
+        currentLevel: nextLvl,
+        status: newStatus as any,
+      };
+    });
+    saveDayOffRequests(updated);
+  };
 
   const filteredWeeklyEmployees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -774,6 +868,54 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
       {/* TAB 1: WEEKLY OFF CONTROL WITH ID + SECTION SEARCH */}
       {tab === 'weeklyOff' && (
         <div className="bg-white rounded-2xl border border-[#EDE4DC] p-5 shadow-sm space-y-4">
+          {/* HOD Day-Off Pending Approvals for PM & HR */}
+          {pendingDayOffRequests.length > 0 && (
+            <div className="bg-[#FAF6F2] border border-amber-200 p-4 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black text-[#2A1A1B] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {locale === 'bn'
+                      ? `এইচওডি ডে-অফ পরিবর্তনের অনুমোদন অপেক্ষমাণ (${pendingDayOffRequests.length}টি)`
+                      : `Pending HOD Day-Off Requests (${pendingDayOffRequests.length})`}
+                  </span>
+                </h4>
+                <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                  {isPM ? 'Level 1: PM Approval' : 'Level 2: HR Final Approval'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pendingDayOffRequests.map(req => (
+                  <div key={req.id} className="p-3 bg-white rounded-xl border border-[#EDE4DC] flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-bold text-[#2A1A1B]">{req.empName} (#{req.empId})</div>
+                      <div className="text-[11px] text-[#8C7B7C]">
+                        {dayNames[req.currentWeekday]} → <strong className="text-[#EC1C24]">{dayNames[req.requestedWeekday]}</strong>
+                      </div>
+                      <div className="text-[10px] text-slate-500 italic mt-0.5">{req.reason}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleDecideDayOffRequest(req.id, 'approved')}
+                        className="px-2.5 py-1 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-[11px] font-bold transition cursor-pointer"
+                      >
+                        {locale === 'bn' ? 'অনুমোদন' : 'Approve'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDecideDayOffRequest(req.id, 'rejected')}
+                        className="px-2.5 py-1 rounded-lg bg-[#FEE2E2] hover:bg-[#EC1C24] text-[#B91C1C] hover:text-white text-[11px] font-bold transition cursor-pointer"
+                      >
+                        {locale === 'bn' ? 'বাতিল' : 'Reject'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-[#2A1A1B]">
@@ -789,6 +931,16 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isHod && (
+                <button
+                  type="button"
+                  onClick={() => setShowHodDayOffModal(true)}
+                  className="px-3 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>{locale === 'bn' ? 'HOD নিজের ডে-অফ পরিবর্তনের আবেদন' : 'Apply for HOD Day-Off Change'}</span>
+                </button>
+              )}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -923,17 +1075,23 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-2">
-                          <select
-                            value={currentDay}
-                            onChange={e => onUpdateWeeklyOff(emp.empId, Number(e.target.value))}
-                            className="bg-[#FBF6F2] border border-[#EDE4DC] rounded-lg px-2 py-1 font-bold text-[#2A1A1B]"
-                          >
-                            {dayNames.map((d, idx) => (
-                              <option key={d} value={idx}>
-                                {d}
-                              </option>
-                            ))}
-                          </select>
+                          {canDirectlyUpdateDayOff ? (
+                            <select
+                              value={currentDay}
+                              onChange={e => onUpdateWeeklyOff(emp.empId, Number(e.target.value))}
+                              className="bg-[#FBF6F2] border border-[#EDE4DC] rounded-lg px-2 py-1 font-bold text-[#2A1A1B]"
+                            >
+                              {dayNames.map((d, idx) => (
+                                <option key={d} value={idx}>
+                                  {d}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-[11px] text-[#8C7B7C] font-semibold italic">
+                              {locale === 'bn' ? 'শুধুমাত্র HOD/HR পরিবর্তনযোগ্য' : 'HOD/HR only'}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => setSelectedRosterEmpId(emp.empId)}
@@ -1127,6 +1285,16 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isHod && (
+                <button
+                  type="button"
+                  onClick={() => setShowHodDayOffModal(true)}
+                  className="px-3 py-2 bg-[#EC1C24] hover:bg-[#C4141B] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>{locale === 'bn' ? 'HOD নিজের ডে-অফ পরিবর্তনের আবেদন' : 'Apply for HOD Day-Off Change'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadSampleTemplate}
@@ -1558,6 +1726,82 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
                 <h4 className="text-sm font-bold text-[#2A1A1B]">{locale === 'bn' ? h.nameBn : h.nameEn}</h4>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* HOD DAY-OFF APPLICATION MODAL */}
+      {showHodDayOffModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-[#EDE4DC] shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#EDE4DC]">
+              <h3 className="font-black text-sm text-[#2A1A1B] flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#EC1C24]" />
+                <span>{locale === 'bn' ? 'HOD সাপ্তাহিক ছুটি পরিবর্তনের আবেদন' : 'HOD Day-Off Change Application'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowHodDayOffModal(false)}
+                className="text-[#8C7B7C] hover:text-[#2A1A1B] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-[#8C7B7C]">
+              {locale === 'bn'
+                ? 'এইচওডি হিসেবে আপনার ডে-অফ পরিবর্তনের আবেদনটি প্রথমে প্রোডাকশন ম্যানেজার (PM) এবং এরপর এইচআর ম্যানেজারের (HR) অনুমোদনের পর চূড়ান্ত হবে।'
+                : 'As an HOD, your day-off change requires Level 1: Production Manager approval, followed by Level 2: HR Manager approval.'}
+            </p>
+
+            <form onSubmit={handleApplyHodDayOff} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">
+                  {locale === 'bn' ? 'কাঙ্ক্ষিত নতুন সাপ্তাহিক ছুটি (Day-Off)' : 'Requested Day-Off'}
+                </label>
+                <select
+                  value={hodReqWeekday}
+                  onChange={e => setHodReqWeekday(Number(e.target.value))}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold text-[#2A1A1B]"
+                >
+                  {dayNames.map((d, idx) => (
+                    <option key={d} value={idx}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#2A1A1B] mb-1">
+                  {locale === 'bn' ? 'পরিবর্তনের কারণ' : 'Reason for Change'}
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={hodReqReason}
+                  onChange={e => setHodReqReason(e.target.value)}
+                  placeholder={locale === 'bn' ? 'ছুটি পরিবর্তনের সুনির্দিষ্ট কারণ লিখুন...' : 'Specify reason...'}
+                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-semibold text-[#2A1A1B]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowHodDayOffModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                >
+                  {locale === 'bn' ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#EC1C24] hover:bg-[#C4141B] text-white font-bold cursor-pointer shadow-xs"
+                >
+                  {locale === 'bn' ? 'আবেদন জমা দিন' : 'Submit Application'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

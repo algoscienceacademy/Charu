@@ -6,6 +6,8 @@
 
 export type Role =
   | 'superAdmin'
+  | 'gm'
+  | 'productionManager'
   | 'hrManager'
   | 'hrExecutive'
   | 'hod'
@@ -279,7 +281,7 @@ export interface LeaveBalance {
 
 export interface LeaveApprovalStep {
   level: number;
-  role: 'supervisor' | 'hod' | 'hrManager';
+  role: 'supervisor' | 'hod' | 'productionManager' | 'hrManager' | 'gm';
   approverEmpId: string;
   status: 'pending' | 'approved' | 'rejected';
   at?: string;
@@ -308,6 +310,28 @@ export interface LeaveRequest {
   appliedAt: string;
   finalDecisionAt?: string | null;
   attendanceFilled: boolean;
+}
+
+export interface DayOffRequest {
+  id: string;
+  empId: string;
+  empName: string;
+  deptId: string;
+  currentWeekday: number;
+  requestedWeekday: number;
+  reason: string;
+  applicantRole: Role;
+  chain: Array<{
+    level: number;
+    role: 'productionManager' | 'hrManager';
+    approverEmpId?: string;
+    status: 'pending' | 'approved' | 'rejected';
+    at?: string;
+    note?: string;
+  }>;
+  currentLevel: number;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
 }
 
 export interface OvertimeRecord {

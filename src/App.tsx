@@ -662,7 +662,8 @@ export default function App() {
             return step;
           });
 
-          const isFinal = level >= 2 || decision === 'rejected';
+          const maxLevel = Math.max(...r.chain.map(s => s.level), 1);
+          const isFinal = level >= maxLevel || decision === 'rejected';
           const newStatus = decision === 'rejected' ? 'rejected' : isFinal ? 'approved' : 'processing';
 
           const updatedReq: LeaveRequest = {

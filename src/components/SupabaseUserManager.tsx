@@ -623,8 +623,11 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
               onChange={e => setRole(e.target.value as Role)}
               className="px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white font-bold"
             >
-              <option value="hrManager">Admin (HR Manager)</option>
               <option value="superAdmin">Super Admin</option>
+              <option value="gm">General Manager (GM)</option>
+              <option value="productionManager">Production Manager (PM)</option>
+              <option value="hrManager">HR Manager (Admin)</option>
+              <option value="hrExecutive">HR Executive</option>
               <option value="hod">HOD (Department Head)</option>
               <option value="supervisor">Supervisor</option>
               <option value="employee">Employee</option>
@@ -764,6 +767,8 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
                       className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-bold text-xs text-[#2A1A1B]"
                     >
                       <option value="superAdmin">Super Admin</option>
+                      <option value="gm">General Manager (GM)</option>
+                      <option value="productionManager">Production Manager (PM)</option>
                       <option value="hrManager">Admin (HR Manager)</option>
                       <option value="hrExecutive">HR Executive</option>
                       <option value="hod">HOD</option>
