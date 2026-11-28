@@ -24,6 +24,57 @@ export function parseMinutesFromMidnight(timeStr: string): number {
 }
 
 /**
+ * Resolve effective custom shift override for an employee on a given date (YYYY-MM-DD).
+ * Hierarchy:
+ * 1. Specific date override: customShiftTimes[dateKey]
+ * 2. Day-of-week recurring override: recurringCustomShiftTimes.byDay[dayCode]
+ * 3. Everyday recurring override: recurringCustomShiftTimes.everyday
+ */
+export const getEffectiveCustomShiftTime = (
+  schedule?: {
+    customShiftTimes?: Record<string, { start: string; end?: string; note?: string }>;
+    recurringCustomShiftTimes?: {
+      everyday?: { start: string; end?: string; note?: string };
+      byDay?: Partial<Record<'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri', { start: string; end?: string; note?: string }>>;
+    };
+  },
+  dateKey?: string
+): { start: string; end?: string; note?: string } | undefined => {
+  if (!schedule || !dateKey) return undefined;
+
+  // 1. Specific date override
+  if (schedule.customShiftTimes?.[dateKey]) {
+    return schedule.customShiftTimes[dateKey];
+  }
+
+  // Determine weekday code (sat..fri)
+  const d = new Date(dateKey + 'T00:00:00Z');
+  const dayIndex = d.getUTCDay(); // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
+  const dayCodeMap: Record<number, 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat'> = {
+    0: 'sun',
+    1: 'mon',
+    2: 'tue',
+    3: 'wed',
+    4: 'thu',
+    5: 'fri',
+    6: 'sat',
+  };
+  const dayCode = dayCodeMap[dayIndex];
+
+  // 2. Day-of-week override (e.g. every Saturday 09:00)
+  if (dayCode && schedule.recurringCustomShiftTimes?.byDay?.[dayCode]) {
+    return schedule.recurringCustomShiftTimes.byDay[dayCode];
+  }
+
+  // 3. Everyday override (e.g. every day 17:00)
+  if (schedule.recurringCustomShiftTimes?.everyday) {
+    return schedule.recurringCustomShiftTimes.everyday;
+  }
+
+  return undefined;
+};
+
+/**
  * ATT-2 & ATT-5: Late calculation rule.
  * Shift 08:00 with 5 min grace:
  * - 08:05 punch is Present

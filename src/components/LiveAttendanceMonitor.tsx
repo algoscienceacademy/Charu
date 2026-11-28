@@ -47,6 +47,7 @@ import {
 import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { getEffectiveCustomShiftTime } from '../utils/rules';
 import {
   EMPLOYEE_UPCOMING_SCHEDULE,
   LiveAttendanceEntry,
@@ -217,8 +218,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       times.sort((a, b) => a.min - b.min);
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
-      const customStart = emp?.schedule?.customShiftTimes?.[selectedDate]?.start;
-      const shiftStartM = toMin(customStart || base.shiftStart) ?? 480;
+      const customOverride = getEffectiveCustomShiftTime(emp?.schedule, selectedDate);
+      const shiftStartM = toMin(customOverride?.start || base.shiftStart) ?? 480;
       const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
       const isLate = lateMinutes > 0;
       const workedMinutes =

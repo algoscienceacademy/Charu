@@ -390,7 +390,9 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
   const [swapReason, setSwapReason] = useState('');
   const [swapSuccess, setSwapSuccess] = useState<string | null>(null);
 
-  // Custom Shift Time by Date state
+  // Custom Shift Time by Date & Recurring Day/Everyday state
+  const [customShiftMode, setCustomShiftMode] = useState<'specificDate' | 'recurringDay' | 'everyday'>('specificDate');
+  const [customShiftDayOfWeek, setCustomShiftDayOfWeek] = useState<'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri'>('sat');
   const [customShiftStart, setCustomShiftStart] = useState('09:00');
   const [customShiftEnd, setCustomShiftEnd] = useState('18:00');
   const [customShiftNote, setCustomShiftNote] = useState('');
@@ -401,21 +403,111 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     const targetEmp = scopedEmployees.find(emp => emp.empId === swapEmpId);
     if (!targetEmp) return;
 
-    const nextCustomTimes = {
-      ...(targetEmp.schedule?.customShiftTimes || {}),
-      [swapDate]: {
-        start: customShiftStart,
-        end: customShiftEnd,
-        note: customShiftNote.trim() || undefined,
-      },
-    };
-    const updatedEmp: Employee = {
-      ...targetEmp,
-      schedule: {
-        ...targetEmp.schedule,
+    let updatedSchedule = { ...targetEmp.schedule };
+
+    if (customShiftMode === 'specificDate') {
+      const nextCustomTimes = {
+        ...(targetEmp.schedule?.customShiftTimes || {}),
+        [swapDate]: {
+          start: customShiftStart,
+          end: customShiftEnd,
+          note: customShiftNote.trim() || undefined,
+        },
+      };
+      updatedSchedule = {
+        ...updatedSchedule,
         customShiftTimes: nextCustomTimes,
         weeklyOffUpdatedBy: currentEmpId || currentRole,
-      },
+      };
+      upsertCustomShiftOverride({
+        empId: targetEmp.empId,
+        dateKey: swapDate,
+        shiftStart: customShiftStart,
+        shiftEnd: customShiftEnd,
+        note: customShiftNote.trim(),
+        updatedBy: currentEmpId || currentRole,
+      }).catch(console.error);
+
+      setCustomShiftSuccess(
+        locale === 'bn'
+          ? `${swapDate} নির্দিষ্ট তারিখের জন্য #${targetEmp.empId} (${targetEmp.nameEn}) এর শিফট শুরু ${customShiftStart} সেট হয়েছে (৫ মি. গ্রেস প্রযোজ্য)।`
+          : `Custom shift start ${customShiftStart} saved for #${targetEmp.empId} on ${swapDate} (5m grace applies).`
+      );
+    } else if (customShiftMode === 'recurringDay') {
+      const dayLabels: Record<string, { bn: string; en: string }> = {
+        sat: { bn: 'প্রতি শনিবার', en: 'Every Saturday' },
+        sun: { bn: 'প্রতি রবিবার', en: 'Every Sunday' },
+        mon: { bn: 'প্রতি সোমবার', en: 'Every Monday' },
+        tue: { bn: 'প্রতি মঙ্গলবার', en: 'Every Tuesday' },
+        wed: { bn: 'প্রতি বুধবার', en: 'Every Wednesday' },
+        thu: { bn: 'প্রতি বৃহস্পতিবার', en: 'Every Thursday' },
+        fri: { bn: 'প্রতি শুক্রবার', en: 'Every Friday' },
+      };
+      const existingRecurring = targetEmp.schedule?.recurringCustomShiftTimes || {};
+      const nextByDay = {
+        ...(existingRecurring.byDay || {}),
+        [customShiftDayOfWeek]: {
+          start: customShiftStart,
+          end: customShiftEnd,
+          note: customShiftNote.trim() || undefined,
+        },
+      };
+      updatedSchedule = {
+        ...updatedSchedule,
+        recurringCustomShiftTimes: {
+          ...existingRecurring,
+          byDay: nextByDay,
+        },
+        weeklyOffUpdatedBy: currentEmpId || currentRole,
+      };
+      upsertCustomShiftOverride({
+        empId: targetEmp.empId,
+        dateKey: `DAY_${customShiftDayOfWeek.toUpperCase()}`,
+        shiftStart: customShiftStart,
+        shiftEnd: customShiftEnd,
+        note: customShiftNote.trim() || `Recurring ${customShiftDayOfWeek}`,
+        updatedBy: currentEmpId || currentRole,
+      }).catch(console.error);
+
+      setCustomShiftSuccess(
+        locale === 'bn'
+          ? `${dayLabels[customShiftDayOfWeek].bn} #${targetEmp.empId} (${targetEmp.nameEn}) এর শিফট শুরু ${customShiftStart} সেট হয়েছে (৫ মি. গ্রেস প্রযোজ্য)।`
+          : `${dayLabels[customShiftDayOfWeek].en} shift start ${customShiftStart} saved for #${targetEmp.empId} (5m grace applies).`
+      );
+    } else {
+      // everyday
+      const existingRecurring = targetEmp.schedule?.recurringCustomShiftTimes || {};
+      updatedSchedule = {
+        ...updatedSchedule,
+        recurringCustomShiftTimes: {
+          ...existingRecurring,
+          everyday: {
+            start: customShiftStart,
+            end: customShiftEnd,
+            note: customShiftNote.trim() || undefined,
+          },
+        },
+        weeklyOffUpdatedBy: currentEmpId || currentRole,
+      };
+      upsertCustomShiftOverride({
+        empId: targetEmp.empId,
+        dateKey: 'EVERYDAY',
+        shiftStart: customShiftStart,
+        shiftEnd: customShiftEnd,
+        note: customShiftNote.trim() || 'Recurring everyday',
+        updatedBy: currentEmpId || currentRole,
+      }).catch(console.error);
+
+      setCustomShiftSuccess(
+        locale === 'bn'
+          ? `প্রতিদিন (Everyday) #${targetEmp.empId} (${targetEmp.nameEn}) এর শিফট শুরু ${customShiftStart} সেট হয়েছে (৫ মি. গ্রেস প্রযোজ্য)।`
+          : `Everyday shift start ${customShiftStart} saved for #${targetEmp.empId} (5m grace applies).`
+      );
+    }
+
+    const updatedEmp: Employee = {
+      ...targetEmp,
+      schedule: updatedSchedule,
     };
 
     if (onUpdateEmployeeSchedule) {
@@ -423,20 +515,6 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     } else if (onBulkUpdateEmployees) {
       onBulkUpdateEmployees([updatedEmp]);
     }
-    upsertCustomShiftOverride({
-      empId: targetEmp.empId,
-      dateKey: swapDate,
-      shiftStart: customShiftStart,
-      shiftEnd: customShiftEnd,
-      note: customShiftNote.trim(),
-      updatedBy: currentEmpId || currentRole,
-    }).catch(console.error);
-
-    setCustomShiftSuccess(
-      locale === 'bn'
-        ? `${swapDate} তারিখের জন্য #${targetEmp.empId} (${targetEmp.nameEn}) এর শিফট শুরু ${customShiftStart} সেট হয়েছে (৫ মি. গ্রেস প্রযোজ্য)।`
-        : `Custom shift start ${customShiftStart} saved for #${targetEmp.empId} on ${swapDate} (5m grace applies).`
-    );
     setCustomShiftNote('');
   };
 
@@ -1305,21 +1383,21 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
             </button>
           </form>
 
-          {/* CUSTOM SHIFT TIME BY DATE OVERRIDE */}
+          {/* CUSTOM SHIFT TIME BY DATE, RECURRING DAY OR EVERYDAY OVERRIDE */}
           <div className="pt-6 mt-6 border-t border-[#EDE4DC] space-y-4">
             <div>
               <h4 className="text-sm font-extrabold text-[#2A1A1B] flex items-center gap-2">
                 <Clock className="w-4 h-4 text-[#EC1C24]" />
                 <span>
                   {locale === 'bn'
-                    ? 'তারিখ অনুযায়ী কাস্টম শিফট সময় নির্ধারণ (Custom Shift Time by Date)'
-                    : 'Custom Shift Time Override by Date'}
+                    ? 'কাস্টম শিফট সময় নির্ধারণ (তারিখ, সপ্তাহের দিন বা প্রতিদিন)'
+                    : 'Custom Shift Time Override (Date, Day of Week, or Everyday)'}
                 </span>
               </h4>
               <p className="text-xs text-[#8C7B7C] mt-0.5">
                 {locale === 'bn'
-                  ? 'ডিফল্ট শিফট পরিবর্তন না করেই নির্দিষ্ট তারিখে (যেমন শনিবার ০৮:০০ এর বদলে ০৯:০০) শিফট শুরুর সময় সেট করুন।'
-                  : 'Override shift start time for a specific date (e.g. 09:00 instead of 08:00 on Saturday) without changing default shift.'}
+                  ? 'ডিফল্ট শিফট পরিবর্তন না করেই নির্দিষ্ট তারিখে, প্রতি সপ্তাহের নির্দিষ্ট দিনে (যেমন প্রতি শনিবার ০৯:০০), কিংবা প্রতিদিন কাস্টম সময় সেট করুন।'
+                  : 'Override shift start time for a specific date, a recurring day of the week (e.g. every Saturday at 09:00), or everyday without altering default shift.'}
               </p>
             </div>
 
@@ -1329,16 +1407,80 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
               </div>
             )}
 
+            {/* Mode Selector Radio Pills */}
+            <div className="flex flex-wrap items-center gap-2 bg-[#FAF6F2] p-1.5 rounded-2xl border border-[#EDE4DC] max-w-xl">
+              <button
+                type="button"
+                onClick={() => setCustomShiftMode('specificDate')}
+                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  customShiftMode === 'specificDate'
+                    ? 'bg-[#EC1C24] text-white shadow-xs'
+                    : 'text-[#78686A] hover:text-[#2A1A1B]'
+                }`}
+              >
+                {locale === 'bn' ? 'নির্দিষ্ট তারিখ (Date)' : 'Specific Date'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomShiftMode('recurringDay')}
+                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  customShiftMode === 'recurringDay'
+                    ? 'bg-[#EC1C24] text-white shadow-xs'
+                    : 'text-[#78686A] hover:text-[#2A1A1B]'
+                }`}
+              >
+                {locale === 'bn' ? 'নির্দিষ্ট বার/দিন (যেমন প্রতি শনি)' : 'Recurring Day (e.g. Sat)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomShiftMode('everyday')}
+                className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  customShiftMode === 'everyday'
+                    ? 'bg-[#EC1C24] text-white shadow-xs'
+                    : 'text-[#78686A] hover:text-[#2A1A1B]'
+                }`}
+              >
+                {locale === 'bn' ? 'প্রতিদিন (Everyday)' : 'Everyday'}
+              </button>
+            </div>
+
             <form onSubmit={handleSaveCustomShiftTime} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-              <div>
-                <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'তারিখ' : 'Date'}</label>
-                <input
-                  type="date"
-                  value={swapDate}
-                  onChange={e => setSwapDate(e.target.value)}
-                  className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
-                />
-              </div>
+              {customShiftMode === 'specificDate' ? (
+                <div>
+                  <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'তারিখ' : 'Date'}</label>
+                  <input
+                    type="date"
+                    value={swapDate}
+                    onChange={e => setSwapDate(e.target.value)}
+                    className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold"
+                  />
+                </div>
+              ) : customShiftMode === 'recurringDay' ? (
+                <div>
+                  <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'সপ্তাহের দিন (বার)' : 'Day of Week'}</label>
+                  <select
+                    value={customShiftDayOfWeek}
+                    onChange={e => setCustomShiftDayOfWeek(e.target.value as any)}
+                    className="w-full p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold text-[#2A1A1B]"
+                  >
+                    <option value="sat">{locale === 'bn' ? 'প্রতি শনিবার (Saturday)' : 'Every Saturday'}</option>
+                    <option value="sun">{locale === 'bn' ? 'প্রতি রবিবার (Sunday)' : 'Every Sunday'}</option>
+                    <option value="mon">{locale === 'bn' ? 'প্রতি সোমবার (Monday)' : 'Every Monday'}</option>
+                    <option value="tue">{locale === 'bn' ? 'প্রতি মঙ্গলবার (Tuesday)' : 'Every Tuesday'}</option>
+                    <option value="wed">{locale === 'bn' ? 'প্রতি বুধবার (Wednesday)' : 'Every Wednesday'}</option>
+                    <option value="thu">{locale === 'bn' ? 'প্রতি বৃহস্পতিবার (Thursday)' : 'Every Thursday'}</option>
+                    <option value="fri">{locale === 'bn' ? 'প্রতি শুক্রবার (Friday)' : 'Every Friday'}</option>
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'সময়কাল' : 'Schedule'}</label>
+                  <div className="p-2.5 bg-[#FAF6F2] border border-[#EDE4DC] rounded-xl font-bold text-[#EC1C24]">
+                    {locale === 'bn' ? 'প্রতিদিনের জন্য কার্যকর' : 'Active Everyday'}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block font-bold text-[#2A1A1B] mb-1">{locale === 'bn' ? 'শুরুর সময়' : 'Start Time'}</label>
                 <input
@@ -1360,7 +1502,7 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
               <div className="flex flex-col justify-end">
                 <button
                   type="submit"
-                  className="w-full py-2.5 bg-[#0D0D0D] hover:bg-slate-800 text-white rounded-xl font-extrabold cursor-pointer"
+                  className="w-full py-2.5 bg-[#0D0D0D] hover:bg-slate-800 text-white rounded-xl font-extrabold cursor-pointer transition shadow-xs"
                 >
                   {locale === 'bn' ? 'কাস্টম শিফট সেভ' : 'Save Custom Time'}
                 </button>

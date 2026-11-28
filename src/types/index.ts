@@ -91,6 +91,10 @@ export interface Employee {
     dailyRoster?: Record<string, 'A' | 'B' | 'N' | 'G' | 'D/O'>;
     rosterSwapNotes?: Record<string, string>;
     customShiftTimes?: Record<string, { start: string; end?: string; note?: string }>;
+    recurringCustomShiftTimes?: {
+      everyday?: { start: string; end?: string; note?: string };
+      byDay?: Partial<Record<'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri', { start: string; end?: string; note?: string }>>;
+    };
   };
   status: EmployeeStatus;
   separation?: {

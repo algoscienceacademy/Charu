@@ -88,8 +88,14 @@ export default async function handler(req: any, res: any) {
         const resolvedDeptId = emp?.dept_id || 'casting';
         const resolvedSectionId = emp?.section_id || 'line-1';
 
+        const dayCodeMap = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+        const dObj = new Date(dateKey + 'T00:00:00Z');
+        const dayCode = dayCodeMap[dObj.getUTCDay()];
+        const sched = emp?.data?.schedule;
         const customOverrideStart: string | undefined =
-          emp?.data?.schedule?.customShiftTimes?.[dateKey]?.start;
+          sched?.customShiftTimes?.[dateKey]?.start ||
+          (dayCode ? sched?.recurringCustomShiftTimes?.byDay?.[dayCode]?.start : undefined) ||
+          sched?.recurringCustomShiftTimes?.everyday?.start;
         const effectiveShiftStart = customOverrideStart || '08:00';
         const shiftStartMin = toMinutes(effectiveShiftStart) || 480;
 

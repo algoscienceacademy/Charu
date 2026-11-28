@@ -24,6 +24,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { AttendanceAdjustment, AttendanceRecord, Employee, Holiday, LeaveRequest, Locale, Role, Shift } from '../types';
+import { getEffectiveCustomShiftTime } from '../utils/rules';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
@@ -153,7 +154,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     for (const list of grouped.values()) {
       const base = list[0];
       const emp = empByKey.get(base.empId);
-      const customOverride = emp?.schedule?.customShiftTimes?.[base.dateKey];
+      const customOverride = getEffectiveCustomShiftTime(emp?.schedule, base.dateKey);
       const effectiveShiftStart = customOverride?.start || base.shiftStart;
       const effectiveShiftEnd = customOverride?.end || base.shiftEnd;
       const shiftStartM = toMin(effectiveShiftStart) ?? 480;
