@@ -27,7 +27,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { Employee, Holiday, Locale, Role, Shift } from '../types';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
 import { formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { upsertCustomShiftOverride } from '../services/supabaseService';
 
@@ -142,13 +142,23 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
 
   const filteredWeeklyEmployees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const targetSecObj = sectionFilter !== 'all' ? resolveOfficialSection(sectionFilter) : null;
     return scopedEmployees.filter(emp => {
-      if (sectionFilter !== 'all') {
-        const sId = (emp.employment?.sectionId || '').toLowerCase();
-        const sName = (emp.employment?.sectionName || '').toLowerCase();
-        const dName = (emp.employment?.deptName || '').toLowerCase();
-        const target = sectionFilter.toLowerCase();
-        if (sId !== target && sName !== target && dName !== target) return false;
+      if (targetSecObj) {
+        const empSec = resolveOfficialSection(
+          emp.employment?.sectionName || emp.employment?.sectionId || emp.employment?.deptName || emp.employment?.deptId || ''
+        );
+        const matchesSection =
+          empSec.id === targetSecObj.id ||
+          empSec.nameEn.toLowerCase() === targetSecObj.nameEn.toLowerCase() ||
+          emp.employment?.sectionId === targetSecObj.id ||
+          (targetSecObj.aliases || []).some(
+            alias =>
+              alias === emp.employment?.sectionName?.toLowerCase() ||
+              alias === emp.employment?.deptName?.toLowerCase() ||
+              alias === emp.employment?.sectionId?.toLowerCase()
+          );
+        if (!matchesSection) return false;
       }
       if (q) {
         const hay = `${emp.empId} ${emp.deviceCode || ''} ${emp.nameEn} ${emp.nameBn} ${

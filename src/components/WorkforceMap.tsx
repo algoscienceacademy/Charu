@@ -48,6 +48,7 @@ import {
   getDensityTier,
 } from '../utils/rules';
 import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
+import { resolveOfficialSection } from '../data/charuSectionsData';
 
 interface WorkforceMapProps {
   employees: Employee[];
@@ -177,10 +178,21 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
   // 1. Employees filtered by Section + Designation (used to show district counts across the map)
   const sectionAndDesignationEmployees = useMemo(() => {
     if (isEmptyMapPreview) return [];
+    const targetSecObj = selectedSection !== 'all' ? resolveOfficialSection(selectedSection) : null;
     return employees.filter(emp => {
       if (emp.status !== 'active') return false;
-      const dept = emp.employment?.deptId || emp.employment?.sectionId;
-      if (selectedSection !== 'all' && dept !== selectedSection) return false;
+      if (targetSecObj) {
+        const empSec = resolveOfficialSection(
+          emp.employment?.sectionName || emp.employment?.sectionId || emp.employment?.deptName || emp.employment?.deptId || ''
+        );
+        const matches =
+          empSec.id === targetSecObj.id ||
+          empSec.nameEn.toLowerCase() === targetSecObj.nameEn.toLowerCase() ||
+          (targetSecObj.aliases || []).some(
+            a => a === emp.employment?.sectionName?.toLowerCase() || a === emp.employment?.deptName?.toLowerCase()
+          );
+        if (!matches) return false;
+      }
       if (!matchesDesignationFilter(emp, selectedDesignation)) return false;
       return true;
     });
@@ -189,10 +201,21 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
   // 2. Employees filtered by Section ONLY (used to populate district dropdown counts)
   const sectionOnlyEmployees = useMemo(() => {
     if (isEmptyMapPreview) return [];
+    const targetSecObj = selectedSection !== 'all' ? resolveOfficialSection(selectedSection) : null;
     return employees.filter(emp => {
       if (emp.status !== 'active') return false;
-      const dept = emp.employment?.deptId || emp.employment?.sectionId;
-      if (selectedSection !== 'all' && dept !== selectedSection) return false;
+      if (targetSecObj) {
+        const empSec = resolveOfficialSection(
+          emp.employment?.sectionName || emp.employment?.sectionId || emp.employment?.deptName || emp.employment?.deptId || ''
+        );
+        const matches =
+          empSec.id === targetSecObj.id ||
+          empSec.nameEn.toLowerCase() === targetSecObj.nameEn.toLowerCase() ||
+          (targetSecObj.aliases || []).some(
+            a => a === emp.employment?.sectionName?.toLowerCase() || a === emp.employment?.deptName?.toLowerCase()
+          );
+        if (!matches) return false;
+      }
       return true;
     });
   }, [employees, selectedSection, isEmptyMapPreview]);

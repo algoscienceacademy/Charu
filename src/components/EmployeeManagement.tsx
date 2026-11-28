@@ -38,7 +38,7 @@ import { BANGLADESH_DISTRICTS } from '../data/districts';
 import { toBanglaDigits } from '../data/translations';
 import { CharuCvOnboardingForm } from './CharuCvOnboardingForm';
 import { ExcelOnboardingImport, ImportedExcelEmployee } from './ExcelOnboardingImport';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
 import { uploadFileToStorage } from '../lib/supabase';
 
 interface EmployeeManagementProps {
@@ -277,15 +277,29 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   // Filtered employees for directory
   // --------------------------------------------------------------------------
   const filteredEmployees = useMemo(() => {
+    const selectedSecObj = sectionFilter !== 'all' ? resolveOfficialSection(sectionFilter) : null;
+
     return employees.filter(emp => {
-      if (
-        sectionFilter !== 'all' &&
-        emp.employment?.sectionId !== sectionFilter &&
-        emp.employment?.deptId !== sectionFilter &&
-        emp.employment?.sectionName?.toLowerCase() !== sectionFilter.toLowerCase() &&
-        emp.employment?.deptName?.toLowerCase() !== sectionFilter.toLowerCase()
-      ) {
-        return false;
+      if (selectedSecObj) {
+        const empSec = resolveOfficialSection(
+          emp.employment?.sectionName || emp.employment?.sectionId || emp.employment?.deptName || emp.employment?.deptId || ''
+        );
+        const matchesSection =
+          empSec.id === selectedSecObj.id ||
+          empSec.nameEn.toLowerCase() === selectedSecObj.nameEn.toLowerCase() ||
+          emp.employment?.sectionId === selectedSecObj.id ||
+          emp.employment?.sectionName?.toLowerCase() === selectedSecObj.nameEn.toLowerCase() ||
+          emp.employment?.deptName?.toLowerCase() === selectedSecObj.nameEn.toLowerCase() ||
+          (selectedSecObj.aliases || []).some(
+            alias =>
+              alias === emp.employment?.sectionName?.toLowerCase() ||
+              alias === emp.employment?.deptName?.toLowerCase() ||
+              alias === emp.employment?.sectionId?.toLowerCase()
+          );
+
+        if (!matchesSection) {
+          return false;
+        }
       }
       if (districtFilter !== 'all' && emp.homeDistrictId !== districtFilter) {
         return false;
