@@ -5,7 +5,7 @@
  * Conforms to PRD §5.7, App-Flow F6/F7, and Schema §2.12–§2.14
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   CheckCircle,
@@ -67,10 +67,12 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   canApplyLeave,
   canViewAllLeaveBalances,
 }) => {
-  const isHR = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
+  const isSuperAdminOrHR = ['superAdmin', 'admin', 'hrManager'].includes(currentRole);
+  const canViewAllSectionsQuota = isSuperAdminOrHR;
+  const isHR = isSuperAdminOrHR || ['hrExecutive', 'accounts'].includes(currentRole);
   const isPM = currentRole === 'productionManager';
   const isGM = currentRole === 'gm';
-  const isHod = ['hod', 'supervisor'].includes(currentRole);
+  const isHod = ['hod', 'assistantHod', 'supervisor'].includes(currentRole);
   const isManager = isHR || isPM || isGM || isHod;
   const showApprovals = canApproveLeave !== undefined ? canApproveLeave : isManager;
   const showApply = canApplyLeave !== undefined ? canApplyLeave : true;
@@ -154,6 +156,61 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
     }
     return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
+
+  // Sections available in the quota dropdown based on role
+  // Super Admin & HR Manager have access to all sections; HOD can ONLY see their assigned section(s)
+  const availableSectionsForRole = useMemo(() => {
+    if (canViewAllSectionsQuota) {
+      return CHARU_FACTORY_SECTIONS;
+    }
+
+    const matched = CHARU_FACTORY_SECTIONS.filter(s => {
+      const sName = s.nameEn.toLowerCase();
+      const sBn = s.nameBn.toLowerCase();
+      const sId = s.id.toLowerCase();
+      return hodAllowedTokens.some(tok => {
+        const t = tok.toLowerCase();
+        return (
+          sName === t ||
+          sName.includes(t) ||
+          t.includes(sName) ||
+          sBn === t ||
+          sBn.includes(t) ||
+          t.includes(sBn) ||
+          sId === t ||
+          sId.includes(t) ||
+          t.includes(sId)
+        );
+      });
+    });
+
+    if (matched.length > 0) return matched;
+
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    const fallbackName = selfEmp?.employment?.sectionName || currentUserDeptName || selfEmp?.employment?.deptName;
+    if (fallbackName) {
+      const exact = CHARU_FACTORY_SECTIONS.find(
+        s => s.nameEn.toLowerCase() === fallbackName.toLowerCase() ||
+             fallbackName.toLowerCase().includes(s.nameEn.toLowerCase()) ||
+             s.nameEn.toLowerCase().includes(fallbackName.toLowerCase())
+      );
+      if (exact) return [exact];
+      return [{ id: fallbackName.toLowerCase().replace(/\s+/g, '-'), nameEn: fallbackName, nameBn: fallbackName }];
+    }
+
+    return [CHARU_FACTORY_SECTIONS[0]];
+  }, [canViewAllSectionsQuota, hodAllowedTokens, employees, currentEmpId, currentUserDeptName]);
+
+  // Keep quotaSection locked to HOD's section for HOD, or reset when role changes
+  useEffect(() => {
+    if (!canViewAllSectionsQuota) {
+      if (quotaSection === 'all' || !availableSectionsForRole.some(s => s.nameEn.toLowerCase() === quotaSection.toLowerCase())) {
+        if (availableSectionsForRole[0]?.nameEn) {
+          setQuotaSection(availableSectionsForRole[0].nameEn);
+        }
+      }
+    }
+  }, [canViewAllSectionsQuota, availableSectionsForRole, quotaSection]);
 
   const selectedTypeBalance = activeBalance[leaveTypeCode] || {
     entitled: 10,
@@ -317,7 +374,11 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>{locale === 'bn' ? 'সকল কর্মীর ছুটি কোটা (EL/CL)' : 'All Workers Quotas'}</span>
+              <span>
+                {canViewAllSectionsQuota
+                  ? (locale === 'bn' ? 'সকল কর্মীর ছুটি কোটা (EL/CL)' : 'All Workers Quotas')
+                  : (locale === 'bn' ? 'আমার সেকশনের ছুটি কোটা (EL/CL)' : 'My Section Quotas')}
+              </span>
             </button>
           )}
 
@@ -526,11 +587,10 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
           }
         }
 
-        // Department scoping: Admin sees all; HOD sees own department/section
-        const roleScopedEmployees = isHR
+        // Department scoping: Super Admin & HR Manager see all sections; HOD can ONLY see their assigned section(s)
+        const roleScopedEmployees = canViewAllSectionsQuota
           ? employees
-          : hodAllowedTokens.length > 0
-          ? employees.filter(e => {
+          : employees.filter(e => {
               const hay = [
                 e.employment?.sectionId,
                 e.employment?.sectionName,
@@ -539,9 +599,17 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
               ]
                 .filter(Boolean)
                 .map(s => String(s).toLowerCase());
-              return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
-            })
-          : employees.filter(e => e.empId === currentEmpId);
+
+              const allowedSectionNames = availableSectionsForRole.map(s => s.nameEn.toLowerCase());
+              const matchBySection = allowedSectionNames.some(secName =>
+                hay.some(h => h === secName || h.includes(secName) || secName.includes(h))
+              );
+              const matchByToken = hodAllowedTokens.some(tok =>
+                hay.some(h => h === tok || h.includes(tok) || tok.includes(h))
+              );
+
+              return matchBySection || matchByToken;
+            });
 
         const computeEmpQuota = (emp: Employee) => {
           const balMap = computeRealBalanceMap(emp.empId);
@@ -623,14 +691,22 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
             <div className="p-4 bg-[#0D0D0D] text-white border-b-2 border-[#EC1C24] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold">
-                  {locale === 'bn'
-                    ? 'সকল কর্মীর ছুটির কোটা, ব্যালেন্স ও ব্যবহারের হিসাব (EL / CL / SL / FL)'
-                    : 'All Workers Leave Quotas, Balances & Usage (EL / CL / SL / FL)'}
+                  {canViewAllSectionsQuota
+                    ? (locale === 'bn'
+                        ? 'সকল কর্মীর ছুটির কোটা, ব্যালেন্স ও ব্যবহারের হিসাব (EL / CL / SL / FL)'
+                        : 'All Workers Leave Quotas, Balances & Usage (EL / CL / SL / FL)')
+                    : (locale === 'bn'
+                        ? 'আমার সেকশনের কর্মীদের ছুটির কোটা ও ব্যালেন্স (EL / CL / SL / FL)'
+                        : 'My Section Workers Leave Quotas & Balances (EL / CL / SL / FL)')}
                 </h3>
                 <p className="text-[11px] text-white/65">
-                  {locale === 'bn'
-                    ? 'যেকোনো কর্মীর নামের ওপর ক্লিক করে তার বিস্তারিত ছুটির ইতিহাস দেখুন।'
-                    : 'Click any worker row to inspect their complete leave request history.'}
+                  {canViewAllSectionsQuota
+                    ? (locale === 'bn'
+                        ? 'যেকোনো কর্মীর নামের ওপর ক্লিক করে তার বিস্তারিত ছুটির ইতিহাস দেখুন।'
+                        : 'Click any worker row to inspect their complete leave request history.')
+                    : (locale === 'bn'
+                        ? 'আপনার সেকশনের যেকোনো কর্মীর নামের ওপর ক্লিক করে বিস্তারিত ছুটির ইতিহাস দেখুন।'
+                        : 'Click any worker row from your section to inspect their complete leave request history.')}
                 </p>
               </div>
               <button
@@ -660,8 +736,10 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                   onChange={e => setQuotaSection(e.target.value)}
                   className="px-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-bold"
                 >
-                  <option value="all">{locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}</option>
-                  {CHARU_FACTORY_SECTIONS.map(s => (
+                  {canViewAllSectionsQuota && (
+                    <option value="all">{locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}</option>
+                  )}
+                  {availableSectionsForRole.map(s => (
                     <option key={s.id} value={s.nameEn}>{s.nameEn}</option>
                   ))}
                 </select>
