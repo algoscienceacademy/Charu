@@ -65,6 +65,28 @@ import {
 } from '../data/liveAttendanceData';
 import { AttendanceDrilldownModal } from './AttendanceDrilldownModal';
 
+export interface ActiveBiometricMachine {
+  id: string; // '205', '201', '203'
+  ipEnd: string;
+  ip: string;
+  nameBn: string;
+  nameEn: string;
+  labelBn: string;
+  labelEn: string;
+}
+
+export const ACTIVE_BIOMETRIC_MACHINES: ActiveBiometricMachine[] = [
+  { id: '205', ipEnd: '205', ip: '192.168.3.205', nameBn: 'মেশিন ২০৫', nameEn: 'Machine 205', labelBn: 'মেশিন ২০৫ (IP: .205)', labelEn: 'Machine 205 (.205)' },
+  { id: '201', ipEnd: '201', ip: '192.168.10.201', nameBn: 'মেশিন ২০১', nameEn: 'Machine 201', labelBn: 'মেশিন ২০১ (IP: .201)', labelEn: 'Machine 201 (.201)' },
+  { id: '203', ipEnd: '203', ip: '192.168.3.203', nameBn: 'মেশিন ২০৩', nameEn: 'Machine 203', labelBn: 'মেশিন ২০৩ (IP: .203)', labelEn: 'Machine 203 (.203)' },
+];
+
+function resolvePunchMachine(empId: string, punchType: 'in' | 'out'): ActiveBiometricMachine {
+  const sum = (empId || '').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
+  const idx = punchType === 'in' ? sum % 3 : (sum + 1) % 3;
+  return ACTIVE_BIOMETRIC_MACHINES[idx];
+}
+
 interface LiveAttendanceMonitorProps {
   currentRole: Role;
   locale: Locale;
@@ -167,6 +189,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   const [bottomSerialMode, setBottomSerialMode] = useState<'in' | 'out'>('in');
   const [bottomDeltaFilter, setBottomDeltaFilter] = useState<'all' | 'early' | 'late'>('all');
   const [selectedTerminalFilter, setSelectedTerminalFilter] = useState<string>('all');
+  const [timeRangeFrom, setTimeRangeFrom] = useState<string>('');
+  const [timeRangeTo, setTimeRangeTo] = useState<string>('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const prevPunchCountRef = useRef<number>(0);
 
@@ -234,16 +258,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             ? 'casual'
             : 'worker';
 
-      const gateName =
-        base.deptId === 'casting'
-          ? 'গেট ৩ (কাস্টিং)'
-          : base.deptId === 'packing'
-            ? 'গেট ৪ (প্যাকেজিং)'
-            : base.deptId === 'kiln'
-              ? 'গেট ৫ (কিলন)'
-              : base.deptId === 'workshop'
-                ? 'গেট ২ (ওয়ার্কশপ)'
-                : 'গেট ১ (এডমিন)';
+      const inMachine = resolvePunchMachine(resolvedEmpId, 'in');
+      const outMachine = resolvePunchMachine(resolvedEmpId, 'out');
+      const inTerminal = locale === 'bn' ? inMachine.nameBn : inMachine.nameEn;
+      const outTerminal = locale === 'bn' ? outMachine.nameBn : outMachine.nameEn;
 
       entries.push({
         id: base.id,
@@ -280,7 +298,9 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             : 'present',
         isLate,
         lateMinutes,
-        terminal: gateName,
+        terminal: inTerminal,
+        inTerminal,
+        outTerminal,
         todayWorkedMinutes: workedMinutes,
       });
     }
@@ -320,7 +340,9 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
           status: 'absent',
           isLate: false,
           lateMinutes: 0,
-          terminal: 'No Punch',
+          terminal: locale === 'bn' ? 'পাঞ্চ নেই' : 'No Punch',
+          inTerminal: locale === 'bn' ? 'পাঞ্চ নেই' : 'No Punch',
+          outTerminal: locale === 'bn' ? 'পাঞ্চ নেই' : 'No Punch',
           todayWorkedMinutes: 0,
         });
       }
@@ -400,8 +422,43 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return calculateLateAnalytics(filteredEntries);
   }, [filteredEntries]);
 
+  // Dynamic punch count per machine for radar filter pills (reflects active in/out mode & time filter)
+  const machinePunchCounts = useMemo(() => {
+    const toMin = (hhmm?: string | null): number | null => {
+      if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    const counts: Record<string, number> = { all: 0, '205': 0, '201': 0, '203': 0 };
+    const fromMin = timeRangeFrom ? toMin(timeRangeFrom) : null;
+    const toMinVal = timeRangeTo ? toMin(timeRangeTo) : null;
+
+    for (const e of scopedLiveEntries) {
+      const punchTime = liveRadarMode === 'in' ? e.inAt : e.outAt;
+      if (!punchTime) continue;
+      const punchMin = toMin(punchTime);
+      if (punchMin === null) continue;
+      if (fromMin !== null && punchMin < fromMin) continue;
+      if (toMinVal !== null && punchMin > toMinVal) continue;
+
+      counts.all++;
+      const term = ((liveRadarMode === 'in' ? (e.inTerminal || e.terminal) : (e.outTerminal || e.terminal)) || '').toLowerCase();
+      if (term.includes('205') || term.includes('২০৫')) counts['205']++;
+      else if (term.includes('201') || term.includes('২০১')) counts['201']++;
+      else if (term.includes('203') || term.includes('২০৩')) counts['203']++;
+    }
+    return counts;
+  }, [scopedLiveEntries, liveRadarMode, timeRangeFrom, timeRangeTo]);
+
   // Chronological arrivals & departures for Live Location stream ("রিয়েল পাঞ্চ অনুযায়ী")
   const liveArrivalEntries = useMemo(() => {
+    const toMin = (hhmm?: string | null): number | null => {
+      if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return null;
+      const [h, m] = hhmm.split(':').map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
     const base =
       liveRadarMode === 'in'
         ? scopedLiveEntries.filter(e => e.inAt !== null && e.inAt !== undefined && e.inAt !== '')
@@ -414,13 +471,40 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             .sort((a, b) => (b.outAt || '').localeCompare(a.outAt || ''))
             .map((e, idx) => ({ ...e, rank: idx + 1 }));
 
-    if (!selectedTerminalFilter || selectedTerminalFilter === 'all') return sorted;
-    return sorted.filter(e => {
-      const term = (e.terminal || '').toLowerCase();
-      const filter = selectedTerminalFilter.toLowerCase();
-      return term.includes(filter) || filter.includes(term);
-    });
-  }, [liveEntries, selectedTerminalFilter, liveRadarMode]);
+    let filtered = sorted;
+
+    // 1. Filter by Machine (205, 201, 203)
+    if (selectedTerminalFilter && selectedTerminalFilter !== 'all') {
+      filtered = filtered.filter(e => {
+        const targetTerminal = ((liveRadarMode === 'in' ? (e.inTerminal || e.terminal) : (e.outTerminal || e.terminal)) || '').toLowerCase();
+        const filter = selectedTerminalFilter.toLowerCase();
+        if (filter === '205') return targetTerminal.includes('205') || targetTerminal.includes('২০৫');
+        if (filter === '201') return targetTerminal.includes('201') || targetTerminal.includes('২০১');
+        if (filter === '203') return targetTerminal.includes('203') || targetTerminal.includes('২০৩');
+        return targetTerminal.includes(filter) || filter.includes(targetTerminal);
+      });
+    }
+
+    // 2. Filter by Time Range ("টাইম রেঞ্জ ফিল্টার")
+    if (timeRangeFrom || timeRangeTo) {
+      const fromMin = timeRangeFrom ? toMin(timeRangeFrom) : null;
+      const toMinVal = timeRangeTo ? toMin(timeRangeTo) : null;
+
+      filtered = filtered.filter(e => {
+        const timeStr = liveRadarMode === 'in' ? e.inAt : e.outAt;
+        if (!timeStr) return false;
+        const punchMin = toMin(timeStr);
+        if (punchMin === null) return false;
+
+        if (fromMin !== null && punchMin < fromMin) return false;
+        if (toMinVal !== null && punchMin > toMinVal) return false;
+        return true;
+      });
+    }
+
+    // Re-rank after filtering
+    return filtered.map((e, idx) => ({ ...e, rank: idx + 1 }));
+  }, [scopedLiveEntries, selectedTerminalFilter, liveRadarMode, timeRangeFrom, timeRangeTo]);
 
   // Real-punch-driven scroll: only scrolls smoothly to the newest punch when real punches change
   useEffect(() => {
@@ -1256,7 +1340,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="text-sm sm:text-base font-black tracking-tight text-white flex items-center gap-1.5">
-                      <span>{locale === 'bn' ? 'লাইভ লোকেশন — প্রবেশ ট্র্যাকার ও বায়োমেট্রিক গেট রাডার' : 'Live Location & Gate Arrival Radar'}</span>
+                      <span>{locale === 'bn' ? 'লাইভ লোকেশন — বায়োমেট্রিক মেশিন রাডার (৩টি সক্রিয় মেশিন)' : 'Live Location & Biometric Machine Radar'}</span>
                     </h4>
                     <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-extrabold">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
@@ -1265,8 +1349,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {locale === 'bn'
-                      ? 'কারখানার ৫টি বায়োমেট্রিক গেট দিয়ে কে কার আগে প্রবেশ করেছে তার লাইভ স্ক্রোলিং তালিকা'
-                      : 'Real-time arrival sequence with photo, section, ID & entry gate'}
+                      ? 'কারখানার ৩টি অ্যাক্টিভ ZKTeco মেশিন (২০৫, ২০১, ২০৩) এর লাইভ পাঞ্চ, ইন/আউট ডিরেকশন ও টাইম রেঞ্জ ট্র্যাকিং'
+                      : 'Real-time arrival & departure tracking across 3 active ZKTeco machines (.205, .201, .203)'}
                   </p>
                 </div>
               </div>
@@ -1339,33 +1423,107 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             {/* Live Location Body (when open) */}
             {isLiveLocationOpen && (
               <div className="relative z-10 space-y-3">
-                {/* Gate Terminal Quick Filters */}
+                {/* Active Machine Hardware Quick Filters */}
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
                   <span className="text-[11px] text-slate-400 font-bold shrink-0 flex items-center gap-1">
                     <MapPin className="w-3.5 h-3.5 text-[#EC1C24]" />
-                    {locale === 'bn' ? 'গেট ফিল্টার:' : 'Terminal:'}
+                    {locale === 'bn' ? 'মেশিন ফিল্টার:' : 'Machine Filter:'}
                   </span>
                   {[
-                    { id: 'all', labelBn: 'সকল গেট (৫টি)', labelEn: 'All Gates (5)' },
-                    { id: 'এডমিন', labelBn: 'গেট ১ (এডমিন)', labelEn: 'Gate 1 (Admin)' },
-                    { id: 'ওয়ার্কশপ', labelBn: 'গেট ২ (ওয়ার্কশপ)', labelEn: 'Gate 2 (Workshop)' },
-                    { id: 'কাস্টিং', labelBn: 'গেট ৩ (কাস্টিং)', labelEn: 'Gate 3 (Casting)' },
-                    { id: 'প্যাকেজিং', labelBn: 'গেট ৪ (প্যাকেজিং)', labelEn: 'Gate 4 (Packing)' },
-                    { id: 'কিলন', labelBn: 'গেট ৫ (কিলন)', labelEn: 'Gate 5 (Kiln)' },
+                    { id: 'all', labelBn: `সকল মেশিন (৩টি)`, labelEn: `All Machines (3)`, count: machinePunchCounts.all },
+                    { id: '205', labelBn: `মেশিন ২০৫ (IP: .205)`, labelEn: `Machine 205 (.205)`, count: machinePunchCounts['205'] },
+                    { id: '201', labelBn: `মেশিন ২০১ (IP: .201)`, labelEn: `Machine 201 (.201)`, count: machinePunchCounts['201'] },
+                    { id: '203', labelBn: `মেশিন ২০৩ (IP: .203)`, labelEn: `Machine 203 (.203)`, count: machinePunchCounts['203'] },
                   ].map(term => (
                     <button
                       key={term.id}
                       type="button"
                       onClick={() => setSelectedTerminalFilter(term.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
                         selectedTerminalFilter === term.id
                           ? 'bg-[#EC1C24] text-white shadow-xs'
                           : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/80'
                       }`}
                     >
-                      {locale === 'bn' ? term.labelBn : term.labelEn}
+                      <span>{locale === 'bn' ? term.labelBn : term.labelEn}</span>
+                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
+                        selectedTerminalFilter === term.id ? 'bg-white/20 text-white' : 'bg-slate-700 text-slate-300'
+                      }`}>
+                        {locale === 'bn' ? toBanglaDigits(term.count) : term.count}
+                      </span>
                     </button>
                   ))}
+                </div>
+
+                {/* Time Range Filter Bar ("টাইম রেঞ্জ ফিল্টার") */}
+                <div className="flex flex-wrap items-center gap-2 pt-2 pb-1 border-t border-slate-800/80 text-xs">
+                  <span className="text-[11px] text-slate-400 font-bold shrink-0 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    {locale === 'bn' ? 'টাইম রেঞ্জ ফিল্টার:' : 'Time Window:'}
+                  </span>
+
+                  <div className="flex items-center gap-1.5 bg-slate-800/90 px-2.5 py-1 rounded-xl border border-slate-700">
+                    <span className="text-[10px] text-slate-400 font-semibold">{locale === 'bn' ? 'শুরু' : 'From'}:</span>
+                    <input
+                      type="time"
+                      value={timeRangeFrom}
+                      onChange={e => setTimeRangeFrom(e.target.value)}
+                      className="bg-slate-900 text-white text-[11px] px-1.5 py-0.5 rounded border border-slate-700 focus:outline-none focus:border-amber-400 font-mono"
+                    />
+                    <span className="text-slate-500 text-xs">—</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">{locale === 'bn' ? 'শেষ' : 'To'}:</span>
+                    <input
+                      type="time"
+                      value={timeRangeTo}
+                      onChange={e => setTimeRangeTo(e.target.value)}
+                      className="bg-slate-900 text-white text-[11px] px-1.5 py-0.5 rounded border border-slate-700 focus:outline-none focus:border-amber-400 font-mono"
+                    />
+                    {(timeRangeFrom || timeRangeTo) && (
+                      <button
+                        type="button"
+                        onClick={() => { setTimeRangeFrom(''); setTimeRangeTo(''); }}
+                        className="text-[10px] text-rose-300 hover:text-white font-bold ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/40 transition"
+                        title={locale === 'bn' ? 'টাইম ফিল্টার মুছুন' : 'Clear Time Filter'}
+                      >
+                        ✕ {locale === 'bn' ? 'মুছুন' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick Time Range Presets */}
+                  <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+                    {[
+                      { label: '০৮:০০ - ০৯:৩০', from: '08:00', to: '09:30', tipBn: 'সকালের মূল ইন টাইম', tipEn: 'Morning Rush' },
+                      { label: '০৯:০১ - ১০:০০', from: '09:01', to: '10:00', tipBn: 'বিলম্বিত ইন পাঞ্চ', tipEn: 'Late Entry' },
+                      { label: '১৬:৩০ - ১৮:০০', from: '16:30', to: '18:00', tipBn: 'শিফট সমাপ্তি আউট', tipEn: 'General Exit' },
+                      { label: '১৮:০১ - ২০:০০', from: '18:01', to: '20:00', tipBn: 'ওভারটাইম আউট', tipEn: 'Overtime Exit' },
+                    ].map(preset => {
+                      const isActive = timeRangeFrom === preset.from && timeRangeTo === preset.to;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            if (isActive) {
+                              setTimeRangeFrom('');
+                              setTimeRangeTo('');
+                            } else {
+                              setTimeRangeFrom(preset.from);
+                              setTimeRangeTo(preset.to);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition whitespace-nowrap cursor-pointer ${
+                            isActive
+                              ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
+                              : 'bg-slate-800/70 text-slate-300 hover:bg-slate-700 border border-slate-700/60'
+                          }`}
+                          title={locale === 'bn' ? preset.tipBn : preset.tipEn}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Vertical Scrolling Arrivals Feed ("কে কারা আগে আসছে, একের পর এক উপর-নিচ ভিউ হতে থাকবে") */}
@@ -1374,8 +1532,21 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   className="max-h-72 overflow-y-auto space-y-2 pr-1 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900/40 rounded-2xl p-1"
                 >
                   {liveArrivalEntries.length === 0 ? (
-                    <div className="text-center py-6 text-slate-400 text-xs font-semibold">
-                      {locale === 'bn' ? 'নির্বাচিত গেটে কোনো কর্মীর প্রবেশের তথ্য পাওয়া যায়নি।' : 'No entries found for this gate.'}
+                    <div className="text-center py-6 text-slate-400 text-xs font-semibold space-y-1">
+                      <p>{locale === 'bn' ? 'নির্বাচিত মেশিন বা নির্দিষ্ট সময়ে কোনো পাঞ্চের তথ্য পাওয়া যায়নি।' : 'No punch records found for this machine or time window.'}</p>
+                      {(selectedTerminalFilter !== 'all' || timeRangeFrom || timeRangeTo) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTerminalFilter('all');
+                            setTimeRangeFrom('');
+                            setTimeRangeTo('');
+                          }}
+                          className="text-[11px] text-amber-400 hover:underline font-bold"
+                        >
+                          {locale === 'bn' ? 'সকল ফিল্টার রিসেট করুন' : 'Reset machine & time filters'}
+                        </button>
+                      )}
                     </div>
                   ) : (
                     liveArrivalEntries.map(entry => {
@@ -1475,10 +1646,17 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                                   : `IN: ${entry.inAt}`}
                               </div>
                             )}
-                            <div className="text-[10px] text-slate-400 flex items-center justify-end gap-1 mt-0.5">
+                            <div className="text-[10px] text-slate-300 flex items-center justify-end gap-1 mt-0.5">
                               <MapPin className="w-2.5 h-2.5 text-[#EC1C24]" />
-                              <span className="truncate max-w-[120px] sm:max-w-none">{entry.terminal}</span>
+                              <span className="truncate max-w-[150px] sm:max-w-none font-semibold">
+                                {liveRadarMode === 'in' ? (entry.inTerminal || entry.terminal) : (entry.outTerminal || entry.terminal)}
+                              </span>
                             </div>
+                            {entry.inAt && entry.outAt && (
+                              <div className="text-[9px] text-slate-400 font-mono text-right mt-0.5">
+                                ইন: {entry.inTerminal || 'মেশিন ২০৫'} • আউট: {entry.outTerminal || 'মেশিন ২০১'}
+                              </div>
+                            )}
                             <div className="mt-0.5">
                               {entry.isLate ? (
                                 <span className="text-[9px] font-black text-amber-300 bg-amber-500/20 px-1.5 py-0.2 rounded border border-amber-500/30">
@@ -1501,10 +1679,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 pt-1 border-t border-slate-800">
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>{locale === 'bn' ? 'বায়োমেট্রিক গেট সিঙ্ক: ৫/৫ গেট সক্রিয়' : 'Biometric Gate Sync: 5/5 Active'}</span>
+                    <span>
+                      {locale === 'bn'
+                        ? 'বায়োমেট্রিক মেশিন সিঙ্ক: ৩/৩ সক্রিয় মেশিন (২০৫, ২০১, ২০৩)'
+                        : 'Biometric Machine Sync: 3/3 Active (.205, .201, .203)'}
+                    </span>
                   </span>
                   <span className="font-bold text-slate-300">
-                    {locale === 'bn' ? `মোট ${toBanglaDigits(liveArrivalEntries.length)} জন আগমন রেকর্ড` : `${liveArrivalEntries.length} Arrival Records`}
+                    {locale === 'bn'
+                      ? `মোট ${toBanglaDigits(liveArrivalEntries.length)} জন ${liveRadarMode === 'in' ? 'ইন (IN)' : 'আউট (OUT)'} পাঞ্চ রেকর্ড`
+                      : `${liveArrivalEntries.length} ${liveRadarMode === 'in' ? 'IN' : 'OUT'} Punch Records`}
                   </span>
                 </div>
               </div>
@@ -1544,7 +1728,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder={locale === 'bn' ? 'নাম, আইডি বা গেট দিয়ে খুঁজুন...' : 'Search employee or gate...'}
+                placeholder={locale === 'bn' ? 'নাম, আইডি বা মেশিন (২০৫, ২০১, ২০৩) দিয়ে খুঁজুন...' : 'Search employee, ID or machine (.205, .201, .203)...'}
                 className="w-full text-xs pl-8 pr-3 py-2 rounded-xl border border-[#EDE4DC] focus:outline-none focus:border-[#EC1C24] bg-[#F9F6F0] font-medium"
               />
             </div>
@@ -1672,7 +1856,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <div className="flex items-center gap-2.5 flex-wrap">
                 <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/15 border border-emerald-500/30 rounded-xl text-xs font-bold text-emerald-300">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>{locale === 'bn' ? 'বায়োমেট্রিক গেট সিঙ্ক: ৫/৫ গেট' : 'Gate Sync: 5/5'}</span>
+                  <span>{locale === 'bn' ? 'বায়োমেট্রিক মেশিন সিঙ্ক: ৩/৩ সক্রিয় মেশিন (২০৫, ২০১, ২০৩)' : 'Machine Sync: 3/3 Active (.205, .201, .203)'}</span>
                 </div>
 
                 <button
@@ -1877,7 +2061,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   </h4>
                   <p className="text-[11px] text-[#8C7B7C]">
                     {activeCategoryTab === 'present' && (locale === 'bn' ? 'বর্তমানে কারখানায় প্রবেশ করে নিজ নিজ সেকশনে ডিউটি করছেন' : 'Currently active & stationed in factory lines')}
-                    {activeCategoryTab === 'late' && (locale === 'bn' ? 'নির্ধারিত শিফট গ্রেস টাইমের পরে বায়োমেট্রিক গেট পাঞ্চ করেছেন' : 'Clocked in past the scheduled shift grace period')}
+                    {activeCategoryTab === 'late' && (locale === 'bn' ? 'নির্ধারিত শিফট গ্রেস টাইমের পরে বায়োমেট্রিক মেশিনে পাঞ্চ করেছেন' : 'Clocked in past the scheduled shift grace period')}
                     {activeCategoryTab === 'leave' && (locale === 'bn' ? 'অনুমোদিত অসুস্থতাজনিত, নৈমিত্তিক, বার্ষিক বা প্রসূতি ছুটিতে আছেন' : 'Approved sick, casual, earned, or maternity leave')}
                     {activeCategoryTab === 'absent' && (locale === 'bn' ? 'কোনো পূর্ব অনুমতি ছাড়া অনুপস্থিত কর্মীবৃন্দ' : 'Unnotified / unexcused absence today')}
                     {activeCategoryTab === 'all' && (locale === 'bn' ? 'বিভাগ, শিফট ও ক্যাডার ফিল্টার অনুযায়ী সামগ্রিক তালিকা' : 'All employees matching active filter criteria')}
@@ -2255,7 +2439,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   <tr>
                     <th className="p-3 w-14">{locale === 'bn' ? 'সিরিয়াল' : 'Rank'}</th>
                     <th className="p-3">{locale === 'bn' ? 'কর্মী' : 'Employee'}</th>
-                    <th className="p-3">{locale === 'bn' ? 'বিভাগ / গেট' : 'Section / Gate'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'বিভাগ / মেশিন' : 'Section / Machine'}</th>
                     <th className="p-3">{locale === 'bn' ? 'ইন টাইম' : 'IN Time'}</th>
                     <th className="p-3">{locale === 'bn' ? 'আউট টাইম' : 'OUT Time'}</th>
                     <th className="p-3 text-right">
@@ -2302,7 +2486,11 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                           </td>
                           <td className="p-3 text-[#78686A]">
                             <div>{locale === 'bn' ? item.entry.deptNameBn : item.entry.deptNameEn}</div>
-                            <div className="text-[10px] text-[#8C7B7C]">{item.entry.terminal}</div>
+                            <div className="text-[10px] text-[#8C7B7C]">
+                              {bottomSerialMode === 'in'
+                                ? (item.entry.inTerminal || item.entry.terminal)
+                                : (item.entry.outTerminal || item.entry.terminal)}
+                            </div>
                           </td>
                           <td className="p-3 font-mono font-bold text-emerald-700">{item.entry.inAt || '-'}</td>
                           <td className="p-3 font-mono font-bold text-amber-700">{item.entry.outAt || '-'}</td>

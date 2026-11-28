@@ -34,7 +34,9 @@ export interface LiveAttendanceEntry {
   status: 'present' | 'late' | 'absent' | 'leave' | 'weeklyOff';
   isLate: boolean;
   lateMinutes: number;
-  terminal: string; // Gate biometric device
+  terminal: string; // Active biometric device (e.g. "মেশিন ২০৫")
+  inTerminal?: string; // Terminal for IN punch (e.g. "মেশিন ২০৫")
+  outTerminal?: string; // Terminal for OUT punch (e.g. "মেশিন ২০১")
   todayWorkedMinutes?: number;
   // Enhanced drilldown metadata for interactive stat cards
   monthlyLateDays?: number; // Total late arrivals this month (e.g., 3 days late)
