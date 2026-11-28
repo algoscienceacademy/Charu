@@ -19,9 +19,15 @@ import {
   ChevronRight,
   Filter,
   Plus,
+  Search,
+  Download,
+  Users,
+  X,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { Employee, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
 import { formatLocalizedDate, formatLocalizedNumber, toBanglaDigits } from '../data/translations';
+import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { calculateLeaveAvailability } from '../utils/rules';
 
 interface LeaveManagementProps {
@@ -37,6 +43,7 @@ interface LeaveManagementProps {
   onCancelLeave: (reqId: string) => void;
   canApproveLeave?: boolean;
   canApplyLeave?: boolean;
+  canViewAllLeaveBalances?: boolean;
 }
 
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({
@@ -52,14 +59,20 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   onCancelLeave,
   canApproveLeave,
   canApplyLeave,
+  canViewAllLeaveBalances,
 }) => {
-  const isHR = ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentRole);
+  const isHR = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
   const isManager = isHR || ['hod', 'supervisor'].includes(currentRole);
   const showApprovals = canApproveLeave !== undefined ? canApproveLeave : isManager;
   const showApply = canApplyLeave !== undefined ? canApplyLeave : true;
+  const showAllQuotas = canViewAllLeaveBalances !== undefined ? canViewAllLeaveBalances : isManager;
 
-  const [activeTab, setActiveTab] = useState<'myLeaves' | 'balance' | 'approvals'>('myLeaves');
+  const [activeTab, setActiveTab] = useState<'myLeaves' | 'balance' | 'allQuotas' | 'approvals'>('myLeaves');
   const [showApplyModal, setShowApplyModal] = useState<boolean>(false);
+  const [quotaSearch, setQuotaSearch] = useState<string>('');
+  const [quotaSection, setQuotaSection] = useState<string>('all');
+  const [quotaStatusFilter, setQuotaStatusFilter] = useState<'all' | 'used' | 'low'>('all');
+  const [selectedWorkerForHistory, setSelectedWorkerForHistory] = useState<Employee | null>(null);
 
   // Apply form state
   const [applyEmpId, setApplyEmpId] = useState<string>(currentEmpId);
@@ -176,8 +189,22 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                 : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
             }`}
           >
-            {locale === 'bn' ? 'ছুটির ব্যালেন্স ও কোটা' : 'Leave Balances'}
+            {locale === 'bn' ? 'আমার ছুটির ব্যালেন্স' : 'My Balances'}
           </button>
+
+          {showAllQuotas && (
+            <button
+              onClick={() => setActiveTab('allQuotas')}
+              className={`px-4 py-2 rounded-xl transition flex items-center gap-1.5 ${
+                activeTab === 'allQuotas'
+                  ? 'bg-[#0D0D0D] text-amber-400 shadow-sm'
+                  : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>{locale === 'bn' ? 'সকল কর্মীর ছুটি কোটা (EL/CL)' : 'All Workers Quotas'}</span>
+            </button>
+          )}
 
           {showApprovals && (
             <button
@@ -362,6 +389,255 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
           })}
         </div>
       )}
+
+      {/* SUBTAB 2B: ALL WORKERS LEAVE QUOTAS & HISTORY (ADMIN / RBAC HOD) */}
+      {activeTab === 'allQuotas' && showAllQuotas && (() => {
+        const computeEmpQuota = (emp: Employee) => {
+          const balMap = leaveBalances[emp.empId]?.balances || {};
+          const empReqs = leaveRequests.filter(r => r.empId === emp.empId);
+          const getSlot = (code: 'CL' | 'EL' | 'SL' | 'FL', defaultEntitled: number) => {
+            const slot = balMap[code];
+            const entitled = slot?.entitled ?? emp.proRataLeaves?.[code] ?? defaultEntitled;
+            const carried = slot?.carried ?? 0;
+            const reqUsed = empReqs
+              .filter(r => r.status === 'approved' && (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code)
+              .reduce((acc, r) => acc + (r.totalDays || 0), 0);
+            const used = slot?.used !== undefined ? Math.max(slot.used, reqUsed) : reqUsed;
+            const pending = slot?.pending ?? empReqs
+              .filter(r => (r.status === 'pending' || r.status === 'processing') && (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code)
+              .reduce((acc, r) => acc + (r.totalDays || 0), 0);
+            const remaining = Math.max(0, entitled + carried - used - pending);
+            return { entitled, used, pending, remaining };
+          };
+          const CL = getSlot('CL', 10);
+          const EL = getSlot('EL', 16);
+          const SL = getSlot('SL', 14);
+          const FL = getSlot('FL', 13);
+          const totalUsed = CL.used + EL.used + SL.used + FL.used;
+          const totalRemaining = CL.remaining + EL.remaining + SL.remaining + FL.remaining;
+          return { emp, CL, EL, SL, FL, totalUsed, totalRemaining, reqCount: empReqs.length };
+        };
+
+        const q = quotaSearch.trim().toLowerCase();
+        const rows = employees
+          .map(computeEmpQuota)
+          .filter(r => {
+            if (quotaSection !== 'all') {
+              const sName = (r.emp.employment?.sectionName || r.emp.employment?.deptName || '').toLowerCase();
+              if (sName !== quotaSection.toLowerCase() && !sName.includes(quotaSection.toLowerCase())) return false;
+            }
+            if (quotaStatusFilter === 'used' && r.totalUsed === 0) return false;
+            if (quotaStatusFilter === 'low' && r.CL.remaining > 3 && r.EL.remaining > 3) return false;
+            if (q) {
+              const hay = `${r.emp.empId} ${r.emp.deviceCode || ''} ${r.emp.nameEn} ${r.emp.nameBn} ${
+                r.emp.employment?.sectionName || ''
+              }`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          });
+
+        const handleExportQuotas = () => {
+          const aoa: Array<Array<string | number>> = [
+            ['Charu Ceramic Industries Ltd. — All Workers Leave Quota & Balance Report'],
+            [
+              'SL', 'Employee ID', 'Name', 'Section', 'Designation',
+              'CL Entitled', 'CL Used', 'CL Remaining',
+              'EL Entitled', 'EL Used', 'EL Remaining',
+              'SL Entitled', 'SL Used', 'SL Remaining',
+              'FL Entitled', 'FL Used', 'FL Remaining',
+              'Total Used', 'Total Remaining',
+            ],
+            ...rows.map((r, i) => [
+              i + 1, r.emp.empId, r.emp.nameEn || r.emp.nameBn,
+              r.emp.employment?.sectionName || r.emp.employment?.deptName || '',
+              r.emp.employment?.designationName || '',
+              r.CL.entitled, r.CL.used, r.CL.remaining,
+              r.EL.entitled, r.EL.used, r.EL.remaining,
+              r.SL.entitled, r.SL.used, r.SL.remaining,
+              r.FL.entitled, r.FL.used, r.FL.remaining,
+              r.totalUsed, r.totalRemaining,
+            ]),
+          ];
+          const ws = XLSX.utils.aoa_to_sheet(aoa);
+          const wb = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(wb, ws, 'Leave Quotas');
+          XLSX.writeFile(wb, `Charu_All_Workers_Leave_Quotas.xlsx`);
+        };
+
+        return (
+          <div className="bg-white rounded-2xl border border-[#EDE4DC] shadow-sm overflow-hidden">
+            <div className="p-4 bg-[#0D0D0D] text-white border-b-2 border-[#EC1C24] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold">
+                  {locale === 'bn'
+                    ? 'সকল কর্মীর ছুটির কোটা, ব্যালেন্স ও ব্যবহারের হিসাব (EL / CL / SL / FL)'
+                    : 'All Workers Leave Quotas, Balances & Usage (EL / CL / SL / FL)'}
+                </h3>
+                <p className="text-[11px] text-white/65">
+                  {locale === 'bn'
+                    ? 'যেকোনো কর্মীর নামের ওপর ক্লিক করে তার বিস্তারিত ছুটির ইতিহাস দেখুন।'
+                    : 'Click any worker row to inspect their complete leave request history.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportQuotas}
+                className="px-3.5 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer self-start lg:self-auto"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{locale === 'bn' ? 'এক্সেল এক্সপোর্ট (.xlsx)' : 'Export Quotas (.xlsx)'}</span>
+              </button>
+            </div>
+
+            <div className="p-4 bg-[#FAF6F2] border-b border-[#EDE4DC] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#8C7B7C] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={quotaSearch}
+                    onChange={e => setQuotaSearch(e.target.value)}
+                    placeholder={locale === 'bn' ? 'আইডি, পিন বা নাম দিয়ে খুঁজুন...' : 'Search ID, PIN or Name...'}
+                    className="pl-8 pr-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-bold w-56"
+                  />
+                </div>
+                <select
+                  value={quotaSection}
+                  onChange={e => setQuotaSection(e.target.value)}
+                  className="px-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-bold"
+                >
+                  <option value="all">{locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}</option>
+                  {CHARU_FACTORY_SECTIONS.map(s => (
+                    <option key={s.id} value={s.nameEn}>{s.nameEn}</option>
+                  ))}
+                </select>
+                <select
+                  value={quotaStatusFilter}
+                  onChange={e => setQuotaStatusFilter(e.target.value as any)}
+                  className="px-3 py-1.5 bg-white border border-[#EDE4DC] rounded-xl text-xs font-bold"
+                >
+                  <option value="all">{locale === 'bn' ? 'সকল কর্মী' : 'All Workers'}</option>
+                  <option value="used">{locale === 'bn' ? 'যারা ছুটি কাটিয়েছে' : 'Has Used Leave'}</option>
+                  <option value="low">{locale === 'bn' ? 'কম ব্যালেন্স (≤ ৩ দিন)' : 'Low Balance (≤ 3d)'}</option>
+                </select>
+              </div>
+              <span className="text-xs font-bold text-[#78686A]">
+                {locale === 'bn' ? `মোট ${toBanglaDigits(rows.length)} জন` : `${rows.length} workers`}
+              </span>
+            </div>
+
+            <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FBF6F2] text-[#8C7B7C] uppercase font-bold border-b border-[#EDE4DC] sticky top-0 z-10">
+                  <tr>
+                    <th className="p-3">{locale === 'bn' ? 'কর্মী ও আইডি' : 'Worker & ID'}</th>
+                    <th className="p-3">{locale === 'bn' ? 'সেকশন' : 'Section'}</th>
+                    <th className="p-3 text-center">CL (বাকি/মোট)</th>
+                    <th className="p-3 text-center">EL (বাকি/মোট)</th>
+                    <th className="p-3 text-center">SL (বাকি/মোট)</th>
+                    <th className="p-3 text-center">FL (বাকি/মোট)</th>
+                    <th className="p-3 text-center">{locale === 'bn' ? 'মোট কাটানো' : 'Total Used'}</th>
+                    <th className="p-3 text-right">{locale === 'bn' ? 'বিস্তারিত' : 'History'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDE4DC]">
+                  {rows.slice(0, 200).map(r => (
+                    <tr
+                      key={r.emp.empId}
+                      onClick={() => setSelectedWorkerForHistory(r.emp)}
+                      className="hover:bg-[#FAF6F2] cursor-pointer transition"
+                    >
+                      <td className="p-3 font-bold text-[#2A1A1B]">
+                        <div>{locale === 'bn' ? r.emp.nameBn || r.emp.nameEn : r.emp.nameEn}</div>
+                        <div className="text-[10px] text-[#8C7B7C] font-mono">#{r.emp.empId}</div>
+                      </td>
+                      <td className="p-3 text-[#5C4E4F]">
+                        {r.emp.employment?.sectionName || r.emp.employment?.deptName || '-'}
+                      </td>
+                      <td className="p-3 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-800 font-bold">
+                          {r.CL.remaining}/{r.CL.entitled}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold">
+                          {r.EL.remaining}/{r.EL.entitled}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-800 font-bold">
+                          {r.SL.remaining}/{r.SL.entitled}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 font-bold">
+                          {r.FL.remaining}/{r.FL.entitled}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-extrabold text-[#EC1C24]">
+                        {r.totalUsed} {locale === 'bn' ? 'দিন' : 'd'}
+                      </td>
+                      <td className="p-3 text-right">
+                        <span className="text-[11px] font-bold text-[#EC1C24] hover:underline">
+                          {locale === 'bn' ? 'ইতিহাস →' : 'View →'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {selectedWorkerForHistory && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+                <div className="bg-white rounded-3xl max-w-xl w-full border border-[#EDE4DC] shadow-2xl overflow-hidden max-h-[85vh] flex flex-col">
+                  <div className="bg-[#0D0D0D] p-4 text-white flex items-center justify-between border-b-2 border-[#EC1C24]">
+                    <div>
+                      <h4 className="font-bold text-sm">
+                        #{selectedWorkerForHistory.empId} — {selectedWorkerForHistory.nameEn}
+                      </h4>
+                      <p className="text-[11px] text-white/70">
+                        {selectedWorkerForHistory.employment?.sectionName || selectedWorkerForHistory.employment?.deptName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWorkerForHistory(null)}
+                      className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-4 overflow-y-auto space-y-2 text-xs">
+                    {leaveRequests.filter(lr => lr.empId === selectedWorkerForHistory.empId).length === 0 ? (
+                      <div className="text-center py-8 text-[#8C7B7C]">
+                        {locale === 'bn' ? 'এই কর্মীর কোনো ছুটির আবেদন রেকর্ড নেই' : 'No leave requests recorded for this worker.'}
+                      </div>
+                    ) : (
+                      leaveRequests
+                        .filter(lr => lr.empId === selectedWorkerForHistory.empId)
+                        .map(lr => (
+                          <div key={lr.id} className="p-3 rounded-xl bg-[#FAF6F2] border border-[#EDE4DC] flex justify-between items-center">
+                            <div>
+                              <div className="font-bold text-[#2A1A1B]">
+                                {lr.leaveTypeCode} · {lr.totalDays} {locale === 'bn' ? 'দিন' : 'days'} ({lr.fromDate} → {lr.toDate})
+                              </div>
+                              <div className="text-[#78686A] mt-0.5">{lr.reason}</div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-[#EDE4DC]">
+                              {lr.status}
+                            </span>
+                          </div>
+                        ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* SUBTAB 3: APPROVALS INBOX */}
       {activeTab === 'approvals' && isManager && (

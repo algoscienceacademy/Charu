@@ -1494,6 +1494,7 @@ export default function App() {
                 leaveRequests={leaveRequests}
                 canApproveLeave={canAccess('hod_approve_leave') || canAccess('hr_approve_leave')}
                 canApplyLeave={canAccess('apply_personal_leave')}
+                canViewAllLeaveBalances={canAccess('view_all_leave_balances')}
                 onApplyLeave={handleApplyLeave}
                 onDecideLeave={handleDecideLeave}
                 onCancelLeave={handleCancelLeave}

@@ -576,6 +576,7 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
               { id: 'manage_shifts_roster', labelBn: 'HOD রোস্টার ট্যাব', labelEn: 'HOD Roster Tab' },
               { id: 'upload_section_roster', labelBn: 'HOD রোস্টার আপলোড', labelEn: 'HOD Roster Upload' },
               { id: 'manual_update_roster', labelBn: 'HOD ম্যানুয়াল বদলি', labelEn: 'HOD Manual Swap' },
+              { id: 'view_all_leave_balances', labelBn: 'HOD সকল কর্মীর ছুটি কোটা', labelEn: 'HOD All Leave Quotas' },
             ].map(item => {
               const on = permissions.hod?.[item.id] === true;
               return (
