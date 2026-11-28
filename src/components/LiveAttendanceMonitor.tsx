@@ -267,7 +267,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         shiftSchedule: `${base.shiftStart || '08:00'} - ${base.shiftEnd || '17:00'}`,
         inAt: earliest ? earliest.str : base.inAt,
         outAt: latest ? latest.str : base.outAt,
-        status: status === 'late' ? 'late' : status === 'leave' ? 'leave' : status === 'absent' ? 'absent' : status === 'weeklyOff' ? 'weeklyOff' : 'present',
+        status:
+          status === 'leave'
+            ? 'leave'
+            : status === 'absent'
+            ? 'absent'
+            : status === 'weeklyOff'
+            ? 'weeklyOff'
+            : isLate || status === 'late'
+            ? 'late'
+            : 'present',
         isLate,
         lateMinutes,
         terminal: gateName,
@@ -1980,10 +1989,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       {/* Right: Dynamic Category Specific Details */}
                       <div className="text-right shrink-0 pl-3">
                         {/* 1. Present / On-Duty Details */}
-                        {entry.status === 'present' && (
+                        {entry.status === 'present' && !entry.isLate && (
                           <>
                             <div className="text-xs sm:text-sm font-black text-emerald-600">
-                              {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt} AM
+                              {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt}
                             </div>
                             <div className="flex items-center justify-end gap-1 mt-0.5">
                               <span className="text-[9px] font-extrabold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
@@ -1997,10 +2006,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                         )}
 
                         {/* 2. Late Arrival Details */}
-                        {entry.status === 'late' && (
+                        {(entry.status === 'late' || (entry.status === 'present' && entry.isLate)) && (
                           <>
                             <div className="text-xs sm:text-sm font-black text-amber-600">
-                              {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt} AM
+                              {locale === 'bn' ? toBanglaDigits(entry.inAt!) : entry.inAt}
                             </div>
                             <div className="flex items-center justify-end gap-1 mt-0.5">
                               <span className="text-[9px] font-extrabold text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
