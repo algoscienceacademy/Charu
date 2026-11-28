@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { Employee, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
+import { AttendanceRecord, Employee, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
 import { formatLocalizedDate, formatLocalizedNumber, toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { calculateLeaveAvailability } from '../utils/rules';
@@ -33,8 +33,11 @@ import { calculateLeaveAvailability } from '../utils/rules';
 interface LeaveManagementProps {
   currentEmpId: string;
   currentRole: Role;
+  currentUserDeptIds?: string[];
+  currentUserDeptName?: string;
   locale: Locale;
   employees: Employee[];
+  attendanceLogs?: AttendanceRecord[];
   leaveTypes: LeaveType[];
   leaveBalances: Record<string, LeaveBalance>;
   leaveRequests: LeaveRequest[];
@@ -49,8 +52,11 @@ interface LeaveManagementProps {
 export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   currentEmpId,
   currentRole,
+  currentUserDeptIds = [],
+  currentUserDeptName = '',
   locale,
   employees,
+  attendanceLogs = [],
   leaveTypes,
   leaveBalances,
   leaveRequests,
@@ -62,10 +68,13 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   canViewAllLeaveBalances,
 }) => {
   const isHR = ['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole);
-  const isManager = isHR || ['hod', 'supervisor'].includes(currentRole);
+  const isHod = ['hod', 'supervisor'].includes(currentRole);
+  const isManager = isHR || isHod;
   const showApprovals = canApproveLeave !== undefined ? canApproveLeave : isManager;
   const showApply = canApplyLeave !== undefined ? canApplyLeave : true;
   const showAllQuotas = canViewAllLeaveBalances !== undefined ? canViewAllLeaveBalances : isManager;
+
+  const bdToday = useMemo(() => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10), []);
 
   const [activeTab, setActiveTab] = useState<'myLeaves' | 'balance' | 'allQuotas' | 'approvals'>('myLeaves');
   const [showApplyModal, setShowApplyModal] = useState<boolean>(false);
@@ -74,20 +83,75 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
   const [quotaStatusFilter, setQuotaStatusFilter] = useState<'all' | 'used' | 'low'>('all');
   const [selectedWorkerForHistory, setSelectedWorkerForHistory] = useState<Employee | null>(null);
 
-  // Apply form state
+  // Apply form state (no hardcoded demo dates)
   const [applyEmpId, setApplyEmpId] = useState<string>(currentEmpId);
   const [leaveTypeCode, setLeaveTypeCode] = useState<string>('CL');
-  const [fromDate, setFromDate] = useState<string>('2026-11-02');
-  const [toDate, setToDate] = useState<string>('2026-11-03');
+  const [fromDate, setFromDate] = useState<string>(bdToday);
+  const [toDate, setToDate] = useState<string>(bdToday);
   const [isHalfDay, setIsHalfDay] = useState<boolean>(false);
   const [reason, setReason] = useState<string>('');
 
-  // Target employee balance
-  const activeBalance = leaveBalances[applyEmpId]?.balances || {
-    CL: { entitled: 10, used: 3, pending: 1, carried: 0 },
-    SL: { entitled: 14, used: 2, pending: 0, carried: 0 },
-    EL: { entitled: 18, used: 5, pending: 0, carried: 4 },
+  // Compute real balance for any employee from Supabase leaveBalances + proRataLeaves + leaveRequests + biometric attendanceLogs
+  const computeRealBalanceMap = (targetEmpId: string) => {
+    const emp = employees.find(e => e.empId === targetEmpId);
+    const dbBal = leaveBalances[targetEmpId]?.balances || {};
+    const empReqs = leaveRequests.filter(r => r.empId === targetEmpId);
+    const empBioLeaves = attendanceLogs.filter(
+      l => (l.empId === targetEmpId || (emp?.deviceCode && l.empId === emp.deviceCode)) && l.status === 'leave'
+    );
+
+    const buildSlot = (code: 'CL' | 'EL' | 'SL' | 'FL', defaultQuota: number) => {
+      const slot = dbBal[code];
+      const entitled = slot?.entitled ?? emp?.proRataLeaves?.[code] ?? defaultQuota;
+      const carried = slot?.carried ?? 0;
+      const reqUsed = empReqs
+        .filter(r => r.status === 'approved' && (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code)
+        .reduce((acc, r) => acc + (r.totalDays || 0), 0);
+      const bioUsed = empBioLeaves.filter(l => (l.leaveTypeId || 'CL').toUpperCase() === code).length;
+      const used = Math.max(slot?.used ?? 0, reqUsed, bioUsed);
+      const pending =
+        slot?.pending ??
+        empReqs
+          .filter(
+            r =>
+              (r.status === 'pending' || r.status === 'processing') &&
+              (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code
+          )
+          .reduce((acc, r) => acc + (r.totalDays || 0), 0);
+      return { entitled, used, pending, carried };
+    };
+
+    return {
+      CL: buildSlot('CL', 10),
+      EL: buildSlot('EL', 16),
+      SL: buildSlot('SL', 14),
+      FL: buildSlot('FL', 13),
+    } as Record<string, { entitled: number; used: number; pending: number; carried: number }>;
   };
+
+  const activeBalance = useMemo(
+    () => computeRealBalanceMap(applyEmpId),
+    [applyEmpId, employees, leaveBalances, leaveRequests, attendanceLogs]
+  );
+
+  // HOD department scoping tokens
+  const hodAllowedTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    (currentUserDeptIds || []).forEach(id => {
+      if (id && id !== 'all') tokens.add(id.trim().toLowerCase());
+    });
+    if (currentUserDeptName && currentUserDeptName.toLowerCase() !== 'all') {
+      tokens.add(currentUserDeptName.trim().toLowerCase());
+    }
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    if (selfEmp) {
+      if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
+      if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
+      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+    }
+    return Array.from(tokens).filter(Boolean);
+  }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
 
   const selectedTypeBalance = activeBalance[leaveTypeCode] || {
     entitled: 10,
@@ -390,41 +454,73 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
         </div>
       )}
 
-      {/* SUBTAB 2B: ALL WORKERS LEAVE QUOTAS & HISTORY (ADMIN / RBAC HOD) */}
+      {/* SUBTAB 2B: ALL WORKERS LEAVE QUOTAS & BIOMETRIC-SYNCED HISTORY (ADMIN / RBAC HOD) */}
       {activeTab === 'allQuotas' && showAllQuotas && (() => {
+        // Real Biometric Present Days & Leave Days indexed by empId / deviceCode
+        const bioPresentByEmp = new Map<string, Set<string>>();
+        const bioLastDateByEmp = new Map<string, string>();
+        for (const l of attendanceLogs) {
+          if (l.status === 'present' || l.inAt) {
+            const set = bioPresentByEmp.get(l.empId) || new Set<string>();
+            set.add(l.dateKey);
+            bioPresentByEmp.set(l.empId, set);
+            const prev = bioLastDateByEmp.get(l.empId) || '';
+            if (l.dateKey > prev) bioLastDateByEmp.set(l.empId, l.dateKey);
+          }
+        }
+
+        // Department scoping: Admin sees all; HOD sees own department/section
+        const roleScopedEmployees = isHR
+          ? employees
+          : hodAllowedTokens.length > 0
+          ? employees.filter(e => {
+              const hay = [
+                e.employment?.sectionId,
+                e.employment?.sectionName,
+                e.employment?.deptId,
+                e.employment?.deptName,
+              ]
+                .filter(Boolean)
+                .map(s => String(s).toLowerCase());
+              return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+            })
+          : employees.filter(e => e.empId === currentEmpId);
+
         const computeEmpQuota = (emp: Employee) => {
-          const balMap = leaveBalances[emp.empId]?.balances || {};
-          const empReqs = leaveRequests.filter(r => r.empId === emp.empId);
-          const getSlot = (code: 'CL' | 'EL' | 'SL' | 'FL', defaultEntitled: number) => {
-            const slot = balMap[code];
-            const entitled = slot?.entitled ?? emp.proRataLeaves?.[code] ?? defaultEntitled;
-            const carried = slot?.carried ?? 0;
-            const reqUsed = empReqs
-              .filter(r => r.status === 'approved' && (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code)
-              .reduce((acc, r) => acc + (r.totalDays || 0), 0);
-            const used = slot?.used !== undefined ? Math.max(slot.used, reqUsed) : reqUsed;
-            const pending = slot?.pending ?? empReqs
-              .filter(r => (r.status === 'pending' || r.status === 'processing') && (r.leaveTypeCode || r.leaveTypeId).toUpperCase() === code)
-              .reduce((acc, r) => acc + (r.totalDays || 0), 0);
-            const remaining = Math.max(0, entitled + carried - used - pending);
-            return { entitled, used, pending, remaining };
-          };
-          const CL = getSlot('CL', 10);
-          const EL = getSlot('EL', 16);
-          const SL = getSlot('SL', 14);
-          const FL = getSlot('FL', 13);
+          const balMap = computeRealBalanceMap(emp.empId);
+          const CL = { ...balMap.CL, remaining: Math.max(0, balMap.CL.entitled + balMap.CL.carried - balMap.CL.used - balMap.CL.pending) };
+          const EL = { ...balMap.EL, remaining: Math.max(0, balMap.EL.entitled + balMap.EL.carried - balMap.EL.used - balMap.EL.pending) };
+          const SL = { ...balMap.SL, remaining: Math.max(0, balMap.SL.entitled + balMap.SL.carried - balMap.SL.used - balMap.SL.pending) };
+          const FL = { ...balMap.FL, remaining: Math.max(0, balMap.FL.entitled + balMap.FL.carried - balMap.FL.used - balMap.FL.pending) };
+
+          const bioDays =
+            (bioPresentByEmp.get(emp.empId)?.size || 0) ||
+            (emp.deviceCode ? bioPresentByEmp.get(emp.deviceCode)?.size || 0 : 0);
+          const lastBioDate =
+            bioLastDateByEmp.get(emp.empId) ||
+            (emp.deviceCode ? bioLastDateByEmp.get(emp.deviceCode) : '') ||
+            '';
+
           const totalUsed = CL.used + EL.used + SL.used + FL.used;
           const totalRemaining = CL.remaining + EL.remaining + SL.remaining + FL.remaining;
-          return { emp, CL, EL, SL, FL, totalUsed, totalRemaining, reqCount: empReqs.length };
+          return { emp, CL, EL, SL, FL, totalUsed, totalRemaining, bioDays, lastBioDate };
         };
 
         const q = quotaSearch.trim().toLowerCase();
-        const rows = employees
+        const rows = roleScopedEmployees
           .map(computeEmpQuota)
           .filter(r => {
             if (quotaSection !== 'all') {
-              const sName = (r.emp.employment?.sectionName || r.emp.employment?.deptName || '').toLowerCase();
-              if (sName !== quotaSection.toLowerCase() && !sName.includes(quotaSection.toLowerCase())) return false;
+              const target = quotaSection.toLowerCase();
+              const hay = [
+                r.emp.employment?.sectionId,
+                r.emp.employment?.sectionName,
+                r.emp.employment?.deptId,
+                r.emp.employment?.deptName,
+              ]
+                .filter(Boolean)
+                .map(s => String(s).toLowerCase());
+              if (!hay.some(v => v === target || v.includes(target))) return false;
             }
             if (quotaStatusFilter === 'used' && r.totalUsed === 0) return false;
             if (quotaStatusFilter === 'low' && r.CL.remaining > 3 && r.EL.remaining > 3) return false;
@@ -533,6 +629,7 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                   <tr>
                     <th className="p-3">{locale === 'bn' ? 'কর্মী ও আইডি' : 'Worker & ID'}</th>
                     <th className="p-3">{locale === 'bn' ? 'সেকশন' : 'Section'}</th>
+                    <th className="p-3 text-center">{locale === 'bn' ? 'বায়োমেট্রিক উপস্থিতি' : 'Biometric Days'}</th>
                     <th className="p-3 text-center">CL (বাকি/মোট)</th>
                     <th className="p-3 text-center">EL (বাকি/মোট)</th>
                     <th className="p-3 text-center">SL (বাকি/মোট)</th>
@@ -550,10 +647,17 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                     >
                       <td className="p-3 font-bold text-[#2A1A1B]">
                         <div>{locale === 'bn' ? r.emp.nameBn || r.emp.nameEn : r.emp.nameEn}</div>
-                        <div className="text-[10px] text-[#8C7B7C] font-mono">#{r.emp.empId}</div>
+                        <div className="text-[10px] text-[#8C7B7C] font-mono">
+                          #{r.emp.empId} {r.emp.deviceCode ? `· PIN: ${r.emp.deviceCode}` : ''}
+                        </div>
                       </td>
                       <td className="p-3 text-[#5C4E4F]">
                         {r.emp.employment?.sectionName || r.emp.employment?.deptName || '-'}
+                      </td>
+                      <td className="p-3 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold">
+                          {r.bioDays}d
+                        </span>
                       </td>
                       <td className="p-3 text-center font-mono">
                         <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-800 font-bold">

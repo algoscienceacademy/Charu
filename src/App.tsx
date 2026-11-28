@@ -1487,8 +1487,11 @@ export default function App() {
               <LeaveManagement
                 currentEmpId={currentUser.empId}
                 currentRole={currentUser.role}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
                 locale={locale}
                 employees={employees}
+                attendanceLogs={attendanceLogs}
                 leaveTypes={leaveTypes}
                 leaveBalances={leaveBalances}
                 leaveRequests={leaveRequests}
