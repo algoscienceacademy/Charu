@@ -795,7 +795,11 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-[#FBF6F2] text-[#2A1A1B] flex flex-col font-sans ${locale === 'bn' ? 'locale-bn' : ''}`}>
+    <div
+      className={`${
+        viewMode === 'web' ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-hidden'
+      } w-full max-w-[100vw] bg-[#FBF6F2] text-[#2A1A1B] flex flex-col font-sans ${locale === 'bn' ? 'locale-bn' : ''}`}
+    >
       {/* FULL-SCREEN ANIMATED LOADING / CONNECTING SPLASH SCREEN */}
       <LoadingSplash
         isOpen={isSplashVisible}
@@ -948,7 +952,7 @@ export default function App() {
 
       {/* VIEW MODE 1: WEB / TABLET / RESPONSIVE MOBILE COCKPIT */}
       {viewMode === 'web' ? (
-        <div className="flex flex-1 overflow-hidden relative">
+        <div className="flex flex-1 min-h-0 overflow-hidden relative">
           {/* MOBILE DRAWER BACKDROP OVERLAY (< lg screens) */}
           {mobileDrawerOpen && (
             <div
@@ -957,11 +961,11 @@ export default function App() {
             />
           )}
 
-          {/* LEFT BLACK SIDEBAR (Permanent on lg+, Slide-over Drawer on < lg mobile screens) */}
+          {/* LEFT BLACK SIDEBAR (Fixed height with independent scrollbar on lg+, Slide-over Drawer on < lg) */}
           <aside
             className={`${
               mobileDrawerOpen ? 'fixed inset-y-0 left-0 z-50 flex' : 'hidden lg:flex'
-            } w-64 bg-[#000000] text-white flex-col justify-between shrink-0 border-r border-[#2B2B2B] select-none overflow-y-auto`}
+            } w-64 h-full bg-[#000000] text-white flex-col justify-between shrink-0 border-r border-[#2B2B2B] select-none overflow-y-auto [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/20 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-white/35`}
           >
             <div className="p-5">
               {/* Official CAHR — CHARU HR Brand Logo inside Black Sidebar (White Font + Red Icon) */}
