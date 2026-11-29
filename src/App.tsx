@@ -1572,6 +1572,9 @@ export default function App() {
                 locale={locale}
                 currentRole={currentUser.role}
                 currentEmpId={currentUser.empId}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
+                canViewAllSections={canAccess('view_live_attendance_all_sections')}
                 employees={employees}
                 attendanceLogs={attendanceLogs}
                 leaveRequests={leaveRequests}

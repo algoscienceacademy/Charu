@@ -1002,24 +1002,34 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <span>{locale === 'bn' ? 'শিফট নির্বাচন করুন:' : 'Select Shift:'}</span>
               </div>
 
-              {/* Station / Line Grouping Selector */}
+              {/* Station / Section Grouping Selector */}
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-[#8C7B7C] font-semibold">
-                  {locale === 'bn' ? 'লাইন / স্টেশন:' : 'Line:'}
+                  {locale === 'bn' ? 'সেকশন:' : 'Section:'}
                 </span>
-                <select
-                  value={selectedSection}
-                  onChange={e => setSelectedSection(e.target.value)}
-                  className="text-xs bg-[#F9F6F0] border border-[#EDE4DC] rounded-xl px-2.5 py-1 font-bold text-[#2A1A1B] focus:outline-none focus:border-[#EC1C24]"
-                >
-                  <option value="all">{locale === 'bn' ? 'সকল লাইন ও স্টেশন' : 'All Lines'}</option>
-                  <option value="line-1">{locale === 'bn' ? 'প্রোডাকশন লাইন ১' : 'Line 1'}</option>
-                  <option value="line-2">{locale === 'bn' ? 'প্রোডাকশন লাইন ২' : 'Line 2'}</option>
-                  <option value="line-3">{locale === 'bn' ? 'প্রোডাকশন লাইন ৩' : 'Line 3'}</option>
-                  <option value="spray-line">{locale === 'bn' ? 'স্প্রে ও সারফেস লাইন' : 'Spray Line'}</option>
-                  <option value="kiln-tunnel">{locale === 'bn' ? 'টানেল কিলন ১ ও ২' : 'Kiln Tunnel'}</option>
-                  <option value="pack-auto">{locale === 'bn' ? 'প্যাকেজিং ইউনিট' : 'Packaging'}</option>
-                </select>
+                {isRestrictedToOwnSection ? (
+                  <div className="text-xs bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-1 font-bold text-amber-900 flex items-center gap-1.5">
+                    <span>🔒 {currentUserDeptName || (locale === 'bn' ? 'নিজ সেকশন' : 'Own Section')}</span>
+                    <span className="text-[9px] bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-800 font-extrabold">
+                      {locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Only'}
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    value={selectedSection}
+                    onChange={e => setSelectedSection(e.target.value)}
+                    className="text-xs bg-[#F9F6F0] border border-[#EDE4DC] rounded-xl px-2.5 py-1 font-bold text-[#2A1A1B] focus:outline-none focus:border-[#EC1C24] max-w-[220px]"
+                  >
+                    <option value="all">
+                      {locale === 'bn' ? `সকল সেকশন (${CHARU_FACTORY_SECTIONS.length}টি)` : `All Sections (${CHARU_FACTORY_SECTIONS.length})`}
+                    </option>
+                    {CHARU_FACTORY_SECTIONS.map(sec => (
+                      <option key={sec.id} value={sec.id}>
+                        {locale === 'bn' ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
 

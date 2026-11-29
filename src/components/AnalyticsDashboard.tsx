@@ -39,6 +39,9 @@ interface AnalyticsDashboardProps {
   locale: Locale;
   currentRole: Role;
   currentEmpId?: string;
+  currentUserDeptIds?: string[];
+  currentUserDeptName?: string;
+  canViewAllSections?: boolean;
   employees: Employee[];
   attendanceLogs?: AttendanceRecord[];
   leaveRequests?: LeaveRequest[];
@@ -59,6 +62,9 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   locale,
   currentRole,
   currentEmpId = '',
+  currentUserDeptIds = [],
+  currentUserDeptName = '',
+  canViewAllSections,
   employees,
   attendanceLogs = [],
   leaveRequests = [],
@@ -68,6 +74,25 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
 }) => {
   const isBn = locale === 'bn';
   const isEmployeeOnly = currentRole === 'employee';
+  const isRestrictedToOwnSection = currentRole !== 'superAdmin' && !isEmployeeOnly && canViewAllSections === false;
+
+  const allowedDeptTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    (currentUserDeptIds || []).forEach(id => {
+      if (id && id !== 'all') tokens.add(id.trim().toLowerCase());
+    });
+    if (currentUserDeptName && currentUserDeptName.toLowerCase() !== 'all') {
+      tokens.add(currentUserDeptName.trim().toLowerCase());
+    }
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    if (selfEmp) {
+      if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
+      if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
+      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+    }
+    return Array.from(tokens);
+  }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'trends' | 'findings'>(
     isEmployeeOnly ? 'trends' : 'overview'
@@ -92,7 +117,23 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   // 1. Scope employees by Role & Section filter
   const scopedEmployees = useMemo(() => {
     let base = isEmployeeOnly ? employees.filter(e => e.empId === currentEmpId) : employees;
-    if (selectedSection !== 'all') {
+    if (isRestrictedToOwnSection) {
+      if (allowedDeptTokens.length === 0) {
+        base = base.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
+      } else {
+        base = base.filter(e => {
+          const hay = [
+            e.employment?.sectionId,
+            e.employment?.sectionName,
+            e.employment?.deptId,
+            e.employment?.deptName,
+          ]
+            .filter(Boolean)
+            .map(s => String(s).toLowerCase());
+          return hay.some(v => allowedDeptTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+        });
+      }
+    } else if (selectedSection !== 'all') {
       const target = selectedSection.toLowerCase();
       base = base.filter(e => {
         const hay = [
@@ -115,7 +156,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       );
     }
     return base;
-  }, [employees, isEmployeeOnly, currentEmpId, selectedSection, searchQuery]);
+  }, [employees, isEmployeeOnly, isRestrictedToOwnSection, allowedDeptTokens, currentEmpId, selectedSection, searchQuery]);
 
   const scopedEmpIds = useMemo(() => {
     const set = new Set<string>();
@@ -361,23 +402,32 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
 
           {!isEmployeeOnly && (
-            <select
-              value={selectedSection}
-              onChange={e => setSelectedSection(e.target.value)}
-              className="bg-white/5 border border-white/10 text-white rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none"
-            >
-              <option value="all" className="bg-[#141417]">
-                {isBn ? 'সকল সেকশন' : 'All Sections'}
-              </option>
-              {CHARU_FACTORY_SECTIONS.map(sec => (
-                <option key={sec.id} value={sec.nameEn} className="bg-[#141417]">
-                  {sec.nameEn}
+            isRestrictedToOwnSection ? (
+              <div className="bg-amber-500/15 border border-amber-500/30 text-amber-300 rounded-xl px-3 py-1.5 text-xs font-bold flex items-center gap-1.5">
+                <span>🔒 {currentUserDeptName || (isBn ? 'নিজ সেকশন' : 'Own Section')}</span>
+                <span className="text-[9px] bg-amber-500/25 px-1.5 py-0.5 rounded text-amber-200 font-extrabold">
+                  {isBn ? 'শুধু নিজ সেকশন' : 'Own Only'}
+                </span>
+              </div>
+            ) : (
+              <select
+                value={selectedSection}
+                onChange={e => setSelectedSection(e.target.value)}
+                className="bg-white/5 border border-white/10 text-white rounded-xl px-3 py-1.5 text-xs font-semibold focus:outline-none"
+              >
+                <option value="all" className="bg-[#141417]">
+                  {isBn ? 'সকল সেকশন' : 'All Sections'}
                 </option>
-              ))}
-            </select>
+                {CHARU_FACTORY_SECTIONS.map(sec => (
+                  <option key={sec.id} value={sec.nameEn} className="bg-[#141417]">
+                    {sec.nameEn}
+                  </option>
+                ))}
+              </select>
+            )
           )}
 
-          {selectedSection !== 'all' && (
+          {!isRestrictedToOwnSection && selectedSection !== 'all' && (
             <button
               type="button"
               onClick={() => setSelectedSection('all')}

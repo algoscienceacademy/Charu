@@ -323,9 +323,44 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     return list;
   }, [employees, attendanceLogs]);
 
+  const isRestrictedToOwnSection = currentRole !== 'superAdmin' && canViewAllSectionsLive === false;
+
+  const allowedDeptTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    (currentUserDeptIds || []).forEach(id => {
+      if (id && id !== 'all') tokens.add(id.trim().toLowerCase());
+    });
+    if (currentUserDeptName && currentUserDeptName.toLowerCase() !== 'all') {
+      tokens.add(currentUserDeptName.trim().toLowerCase());
+    }
+    const selfEmp = employees.find(e => e.empId === currentEmpId);
+    if (selfEmp) {
+      if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
+      if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
+      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+    }
+    return Array.from(tokens);
+  }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
+
   const filteredEmployees = useMemo(() => {
     return allDisplayEmployees.filter(emp => {
-      if (selectedDept !== 'all') {
+      if (isRestrictedToOwnSection) {
+        if (allowedDeptTokens.length === 0) {
+          if (emp.empId !== currentEmpId && emp.deviceCode !== currentEmpId) return false;
+        } else {
+          const hay = [
+            emp.employment?.deptId,
+            emp.employment?.sectionId,
+            emp.employment?.deptName,
+            emp.employment?.sectionName,
+          ]
+            .filter(Boolean)
+            .map(s => String(s).toLowerCase());
+          const matchesOwn = hay.some(v => allowedDeptTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+          if (!matchesOwn) return false;
+        }
+      } else if (selectedDept !== 'all') {
         const dId = (emp.employment?.deptId || '').toLowerCase();
         const sId = (emp.employment?.sectionId || '').toLowerCase();
         const dName = (emp.employment?.deptName || '').toLowerCase();
@@ -352,7 +387,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       }
       return true;
     });
-  }, [allDisplayEmployees, selectedDept, searchQuery]);
+  }, [allDisplayEmployees, isRestrictedToOwnSection, allowedDeptTokens, currentEmpId, selectedDept, searchQuery]);
 
   // Dynamic date window for selected From Date -> To Date
   const gridDates = useMemo(() => {
@@ -1071,30 +1106,39 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                 />
               </div>
 
-              {/* Department Dropdown with All 17 Charu Factory Sections + Core Depts */}
-              <select
-                value={selectedDept}
-                onChange={e => setSelectedDept(e.target.value)}
-                className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] max-w-[220px]"
-              >
-                <option value="all">
-                  {locale === 'bn' ? `সকল বিভাগ (${CHARU_FACTORY_SECTIONS.length}টি সেকশন)` : `All Departments (${CHARU_FACTORY_SECTIONS.length} Sections)`}
-                </option>
-                <optgroup label={locale === 'bn' ? `কারখানা ও এইচও সেকশনসমূহ (${CHARU_FACTORY_SECTIONS.length}টি)` : `HO & Factory Core Sections (${CHARU_FACTORY_SECTIONS.length})`}>
-                  {CHARU_FACTORY_SECTIONS.map(sec => (
-                    <option key={sec.id} value={sec.id}>
-                      {sec.code}: {locale === 'bn' ? sec.nameBn : sec.nameEn}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={locale === 'bn' ? 'প্রশাসনিক বিভাগ' : 'Administration & Operations'}>
-                  <option value="hr">{locale === 'bn' ? 'এইচআর ও প্রশাসন' : 'HR & Administration'}</option>
-                  <option value="engineering">{locale === 'bn' ? 'ইঞ্জিনিয়ারিং ও রক্ষণাবেক্ষণ' : 'Engineering'}</option>
-                  <option value="production">{locale === 'bn' ? 'উৎপাদন সমন্বয়' : 'Production Operations'}</option>
-                  <option value="accounts">{locale === 'bn' ? 'হিসাব ও অর্থায়ন' : 'Accounts & Finance'}</option>
-                  <option value="general">{locale === 'bn' ? 'সাধারণ কারখানা সার্ভিস' : 'General Factory Service'}</option>
-                </optgroup>
-              </select>
+              {/* Department Dropdown (Locked to own section when restricted) */}
+              {isRestrictedToOwnSection ? (
+                <div className="px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                  <span>🔒 {currentUserDeptName || (locale === 'bn' ? 'নিজ সেকশন' : 'Own Section')}</span>
+                  <span className="text-[9px] bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-800 font-extrabold">
+                    {locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Only'}
+                  </span>
+                </div>
+              ) : (
+                <select
+                  value={selectedDept}
+                  onChange={e => setSelectedDept(e.target.value)}
+                  className="px-3 py-1.5 bg-[#FBF6F2] border border-[#EDE4DC] rounded-xl text-xs font-semibold text-[#2A1A1B] focus:outline-none focus:ring-1 focus:ring-[#EC1C24] max-w-[220px]"
+                >
+                  <option value="all">
+                    {locale === 'bn' ? `সকল বিভাগ (${CHARU_FACTORY_SECTIONS.length}টি সেকশন)` : `All Departments (${CHARU_FACTORY_SECTIONS.length} Sections)`}
+                  </option>
+                  <optgroup label={locale === 'bn' ? `কারখানা ও এইচও সেকশনসমূহ (${CHARU_FACTORY_SECTIONS.length}টি)` : `HO & Factory Core Sections (${CHARU_FACTORY_SECTIONS.length})`}>
+                    {CHARU_FACTORY_SECTIONS.map(sec => (
+                      <option key={sec.id} value={sec.id}>
+                        {sec.code}: {locale === 'bn' ? sec.nameBn : sec.nameEn}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={locale === 'bn' ? 'প্রশাসনিক বিভাগ' : 'Administration & Operations'}>
+                    <option value="hr">{locale === 'bn' ? 'এইচআর ও প্রশাসন' : 'HR & Administration'}</option>
+                    <option value="engineering">{locale === 'bn' ? 'ইঞ্জিনিয়ারিং ও রক্ষণাবেক্ষণ' : 'Engineering'}</option>
+                    <option value="production">{locale === 'bn' ? 'উৎপাদন সমন্বয়' : 'Production Operations'}</option>
+                    <option value="accounts">{locale === 'bn' ? 'হিসাব ও অর্থায়ন' : 'Accounts & Finance'}</option>
+                    <option value="general">{locale === 'bn' ? 'সাধারণ কারখানা সার্ভিস' : 'General Factory Service'}</option>
+                  </optgroup>
+                </select>
+              )}
             </div>
           </div>
 
