@@ -24,7 +24,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { AttendanceAdjustment, AttendanceRecord, Employee, Holiday, LeaveRequest, Locale, Role, Shift } from '../types';
-import { getEffectiveCustomShiftTime } from '../utils/rules';
+import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
@@ -154,26 +154,35 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     for (const list of grouped.values()) {
       const base = list[0];
       const emp = empByKey.get(base.empId);
-      const customOverride = getEffectiveCustomShiftTime(emp?.schedule, base.dateKey);
-      const effectiveShiftStart = customOverride?.start || base.shiftStart;
-      const effectiveShiftEnd = customOverride?.end || base.shiftEnd;
+
+      // Determine shift dynamically from Roster (A, B, N, G), custom overrides, or punch arrival time
+      const firstPunch = base.inAt || (list.find(l => l.inAt)?.inAt) || null;
+      const resolvedShift = resolveEmployeeShiftForDate(
+        emp?.schedule,
+        base.dateKey,
+        firstPunch,
+        (base.shiftId as any) || 'general'
+      );
+
+      const effectiveShiftStart = resolvedShift.shiftStart;
+      const effectiveShiftEnd = resolvedShift.shiftEnd;
       const shiftStartM = toMin(effectiveShiftStart) ?? 480;
       const shiftEndM = toMin(effectiveShiftEnd) ?? 1020;
+      const graceMinutes = resolvedShift.graceMinutes;
 
       if (list.length === 1) {
         const inM = toMin(base.inAt);
         const outM = toMin(base.outAt);
+        // Late is strictly counted if punch is after shiftStart + 5 min grace
         const lateMin =
-          base.lateMinutes > 0 && !customOverride
-            ? base.lateMinutes
-            : !base.adjusted && inM !== null && inM > shiftStartM + 5
+          !base.adjusted && inM !== null && inM > shiftStartM + graceMinutes
             ? inM - shiftStartM
             : 0;
         const rawWorked =
           base.workedMinutes > 0
             ? base.workedMinutes
             : inM !== null && outM !== null && outM > inM
-            ? outM - inM - (outM - inM > 300 ? 60 : 0)
+            ? outM - inM - (outM - inM > 300 ? resolvedShift.breakMinutes : 0)
             : 0;
         const otMin =
           base.otMinutes > 0
@@ -183,10 +192,11 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             : 0;
         result.push({
           ...base,
+          shiftId: resolvedShift.shiftId,
           shiftStart: effectiveShiftStart,
           shiftEnd: effectiveShiftEnd,
           lateMinutes: lateMin,
-          isLate: base.adjusted ? false : lateMin > 0 || (base.isLate && !customOverride),
+          isLate: base.adjusted ? false : lateMin > 0,
           isTyDuty: Boolean(base.isTyDuty || base.leaveTypeId === 'TY'),
           workedMinutes: Math.max(0, rawWorked),
           otMinutes: Math.max(0, otMin),
@@ -220,16 +230,27 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
 
-      const lateMin = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
+      // Re-resolve shift with earliest punch if available
+      const accurateShift = resolveEmployeeShiftForDate(
+        emp?.schedule,
+        base.dateKey,
+        earliest?.str || base.inAt,
+        (base.shiftId as any) || 'general'
+      );
+      const accShiftStartM = toMin(accurateShift.shiftStart) ?? 480;
+      const accShiftEndM = toMin(accurateShift.shiftEnd) ?? 1020;
+
+      const lateMin = !anyAdjusted && earliest && earliest.min > accShiftStartM + accurateShift.graceMinutes ? earliest.min - accShiftStartM : 0;
       const computedWorked =
-        earliest && latest ? latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0) : 0;
+        earliest && latest ? latest.min - earliest.min - (latest.min - earliest.min > 300 ? accurateShift.breakMinutes : 0) : 0;
       const workedMinutes = Math.max(maxWorked, computedWorked, 0);
-      const otMinutes = Math.max(maxOt, latest && latest.min > shiftEndM ? latest.min - shiftEndM : 0, 0);
+      const otMinutes = Math.max(maxOt, latest && latest.min > accShiftEndM ? latest.min - accShiftEndM : 0, 0);
 
       result.push({
         ...base,
-        shiftStart: effectiveShiftStart,
-        shiftEnd: effectiveShiftEnd,
+        shiftId: accurateShift.shiftId,
+        shiftStart: accurateShift.shiftStart,
+        shiftEnd: accurateShift.shiftEnd,
         inAt: earliest ? earliest.str : base.inAt,
         outAt: latest ? latest.str : base.outAt,
         punchCount: Math.max(base.punchCount || 0, times.length),

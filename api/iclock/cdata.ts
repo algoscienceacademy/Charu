@@ -92,11 +92,66 @@ export default async function handler(req: any, res: any) {
         const dObj = new Date(dateKey + 'T00:00:00Z');
         const dayCode = dayCodeMap[dObj.getUTCDay()];
         const sched = emp?.data?.schedule;
+
+        // Shift resolution: Roster -> Custom Override -> Punch Window -> General
+        let resolvedShiftId = 'general';
+        let resolvedShiftStart = '08:00';
+        let resolvedShiftEnd = '17:00';
+        let resolvedBreakMin = 60;
+
+        const rosterCode = sched?.dailyRoster?.[dateKey]?.trim()?.toUpperCase();
+        if (rosterCode === 'A' || rosterCode === 'SHIFT A') {
+          resolvedShiftId = 'shiftA';
+          resolvedShiftStart = '06:00';
+          resolvedShiftEnd = '14:00';
+          resolvedBreakMin = 0;
+        } else if (rosterCode === 'B' || rosterCode === 'SHIFT B') {
+          resolvedShiftId = 'shiftB';
+          resolvedShiftStart = '14:00';
+          resolvedShiftEnd = '22:00';
+          resolvedBreakMin = 0;
+        } else if (rosterCode === 'N' || rosterCode === 'NIGHT') {
+          resolvedShiftId = 'night';
+          resolvedShiftStart = '22:00';
+          resolvedShiftEnd = '06:00';
+          resolvedBreakMin = 0;
+        } else if (rosterCode === 'G' || rosterCode === 'GEN' || rosterCode === 'GENERAL') {
+          resolvedShiftId = 'general';
+          resolvedShiftStart = '08:00';
+          resolvedShiftEnd = '17:00';
+          resolvedBreakMin = 60;
+        } else {
+          // Check punch time window
+          const pMin = toMinutes(timeHHMM);
+          if (pMin >= 270 && pMin <= 420) {
+            resolvedShiftId = 'shiftA';
+            resolvedShiftStart = '06:00';
+            resolvedShiftEnd = '14:00';
+            resolvedBreakMin = 0;
+          } else if (pMin >= 750 && pMin < 1140) {
+            resolvedShiftId = 'shiftB';
+            resolvedShiftStart = '14:00';
+            resolvedShiftEnd = '22:00';
+            resolvedBreakMin = 0;
+          } else if (pMin >= 1230 || pMin < 240) {
+            resolvedShiftId = 'night';
+            resolvedShiftStart = '22:00';
+            resolvedShiftEnd = '06:00';
+            resolvedBreakMin = 0;
+          }
+        }
+
         const customOverrideStart: string | undefined =
           sched?.customShiftTimes?.[dateKey]?.start ||
           (dayCode ? sched?.recurringCustomShiftTimes?.byDay?.[dayCode]?.start : undefined) ||
           sched?.recurringCustomShiftTimes?.everyday?.start;
-        const effectiveShiftStart = customOverrideStart || '08:00';
+        const customOverrideEnd: string | undefined =
+          sched?.customShiftTimes?.[dateKey]?.end ||
+          (dayCode ? sched?.recurringCustomShiftTimes?.byDay?.[dayCode]?.end : undefined) ||
+          sched?.recurringCustomShiftTimes?.everyday?.end;
+
+        const effectiveShiftStart = customOverrideStart || resolvedShiftStart;
+        const effectiveShiftEnd = customOverrideEnd || resolvedShiftEnd;
         const shiftStartMin = toMinutes(effectiveShiftStart) || 480;
 
         // 1. Insert biometric log
@@ -136,9 +191,9 @@ export default async function handler(req: any, res: any) {
             date_key: dateKey,
             month: dateKey.slice(0, 7),
             year: Number(dateKey.slice(0, 4)) || 2026,
-            shift_id: 'general',
-            shift_start: '08:00',
-            shift_end: '17:00',
+            shift_id: resolvedShiftId,
+            shift_start: effectiveShiftStart,
+            shift_end: effectiveShiftEnd,
             in_at: statusCode === 1 ? null : timeHHMM,
             out_at: statusCode === 1 ? timeHHMM : null,
             punch_count: 1,
@@ -160,12 +215,15 @@ export default async function handler(req: any, res: any) {
           let otMinutes = 0;
           if (inAt && outAt) {
             const diff = toMinutes(outAt) - toMinutes(inAt);
-            workedMinutes = Math.max(0, diff - 60);
+            workedMinutes = Math.max(0, diff - resolvedBreakMin);
             otMinutes = Math.max(0, workedMinutes - 480);
           }
           await supabase
             .from('attendance_logs')
             .update({
+              shift_id: row.shift_id === 'general' && resolvedShiftId !== 'general' ? resolvedShiftId : row.shift_id,
+              shift_start: effectiveShiftStart,
+              shift_end: effectiveShiftEnd,
               in_at: inAt,
               out_at: outAt,
               punch_count: (row.punch_count || 1) + 1,

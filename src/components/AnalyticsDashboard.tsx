@@ -33,7 +33,7 @@ import {
 } from '../types';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
 import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
-import { getEffectiveCustomShiftTime } from '../utils/rules';
+import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 
 interface AnalyticsDashboardProps {
   locale: Locale;
@@ -205,14 +205,21 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
       const matchedEmp = scopedEmployees.find(e => e.empId === base.empId);
-      const customOverride = getEffectiveCustomShiftTime(matchedEmp?.schedule, base.dateKey);
-      const shiftStartM = toMin(customOverride?.start || base.shiftStart) ?? 480;
-      const shiftEndM = toMin(base.shiftEnd) ?? 1020;
-      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
+
+      const resolvedShift = resolveEmployeeShiftForDate(
+        matchedEmp?.schedule,
+        base.dateKey,
+        earliest?.str || base.inAt,
+        (base.shiftId as any) || 'general'
+      );
+
+      const shiftStartM = toMin(resolvedShift.shiftStart) ?? 480;
+      const shiftEndM = toMin(resolvedShift.shiftEnd) ?? 1020;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + resolvedShift.graceMinutes ? earliest.min - shiftStartM : 0;
       const otMinutes = Math.max(maxOt, latest && latest.min > shiftEndM ? latest.min - shiftEndM : 0, 0);
       const workedMinutes =
         earliest && latest
-          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0), 0)
+          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? resolvedShift.breakMinutes : 0), 0)
           : maxWorked;
 
       out.push({

@@ -19,8 +19,168 @@ export interface ShiftRule {
 }
 
 export function parseMinutesFromMidnight(timeStr: string): number {
+  if (!timeStr) return 0;
   const [hours, minutes] = timeStr.split(':').map(Number);
   return (hours || 0) * 60 + (minutes || 0);
+}
+
+export const STANDARD_FACTORY_SHIFTS: Record<
+  'shiftA' | 'shiftB' | 'night' | 'general',
+  {
+    id: 'shiftA' | 'shiftB' | 'night' | 'general';
+    code: 'A' | 'B' | 'N' | 'G';
+    nameEn: string;
+    nameBn: string;
+    start: string;
+    end: string;
+    graceMinutes: number;
+    breakMinutes: number;
+    crossesMidnight: boolean;
+  }
+> = {
+  shiftA: {
+    id: 'shiftA',
+    code: 'A',
+    nameEn: 'Morning Shift A',
+    nameBn: 'মর্নিং শিফট এ',
+    start: '06:00',
+    end: '14:00',
+    graceMinutes: 5,
+    breakMinutes: 0,
+    crossesMidnight: false,
+  },
+  shiftB: {
+    id: 'shiftB',
+    code: 'B',
+    nameEn: 'Evening Shift B',
+    nameBn: 'ইভনিং শিফট বি',
+    start: '14:00',
+    end: '22:00',
+    graceMinutes: 5,
+    breakMinutes: 0,
+    crossesMidnight: false,
+  },
+  night: {
+    id: 'night',
+    code: 'N',
+    nameEn: 'Night Shift',
+    nameBn: 'নাইট শিফট (এন)',
+    start: '22:00',
+    end: '06:00',
+    graceMinutes: 5,
+    breakMinutes: 0,
+    crossesMidnight: true,
+  },
+  general: {
+    id: 'general',
+    code: 'G',
+    nameEn: 'General Shift',
+    nameBn: 'জেনারেল শিফট',
+    start: '08:00',
+    end: '17:00',
+    graceMinutes: 5,
+    breakMinutes: 60,
+    crossesMidnight: false,
+  },
+};
+
+/**
+ * Determine the intended Shift based on employee schedule, daily roster (A/B/N/G),
+ * custom overrides, or biometric punch timestamp windows.
+ */
+export function resolveEmployeeShiftForDate(
+  schedule?: {
+    defaultShiftId?: string;
+    dailyRoster?: Record<string, string>;
+    customShiftTimes?: Record<string, { start: string; end?: string; note?: string }>;
+    recurringCustomShiftTimes?: {
+      everyday?: { start: string; end?: string; note?: string };
+      byDay?: Partial<Record<'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri', { start: string; end?: string; note?: string }>>;
+    };
+  },
+  dateKey?: string,
+  firstPunchTime?: string | null,
+  fallbackShiftId: 'shiftA' | 'shiftB' | 'night' | 'general' = 'general'
+): {
+  shiftId: 'shiftA' | 'shiftB' | 'night' | 'general';
+  shiftCode: 'A' | 'B' | 'N' | 'G';
+  shiftNameEn: string;
+  shiftNameBn: string;
+  shiftStart: string;
+  shiftEnd: string;
+  graceMinutes: number;
+  breakMinutes: number;
+  crossesMidnight: boolean;
+  isCustomOverride: boolean;
+  customNote?: string;
+} {
+  // 1. Check custom date/recurring overrides
+  const customOverride = getEffectiveCustomShiftTime(schedule, dateKey);
+
+  // 2. Check Daily Roster code (A, B, N, G)
+  let rosterShiftKey: 'shiftA' | 'shiftB' | 'night' | 'general' | null = null;
+  if (schedule?.dailyRoster && dateKey && schedule.dailyRoster[dateKey]) {
+    const code = String(schedule.dailyRoster[dateKey]).trim().toUpperCase();
+    if (code === 'A' || code === 'SHIFT A') rosterShiftKey = 'shiftA';
+    else if (code === 'B' || code === 'SHIFT B') rosterShiftKey = 'shiftB';
+    else if (code === 'N' || code === 'NIGHT') rosterShiftKey = 'night';
+    else if (code === 'G' || code === 'GEN' || code === 'GENERAL') rosterShiftKey = 'general';
+  }
+
+  // 3. Fallback to schedule's defaultShiftId or biometric punch window
+  let chosenShiftKey: 'shiftA' | 'shiftB' | 'night' | 'general' =
+    rosterShiftKey || (schedule?.defaultShiftId as any) || fallbackShiftId;
+
+  if (!rosterShiftKey && !customOverride && firstPunchTime) {
+    const punchMin = parseMinutesFromMidnight(firstPunchTime);
+    // Shift A: 06:00 (window 04:30 - 10:00)
+    // Shift B: 14:00 (window 12:30 - 18:00)
+    // Night Shift: 22:00 (window 20:30 - 02:00 next day)
+    // General Shift: 08:00 (window 07:00 - 10:30 default for general day staff)
+    if (punchMin >= 270 && punchMin < 480) {
+      // 04:30 - 08:00 -> Shift A (06:00) if before 07:30, else General (08:00)
+      chosenShiftKey = punchMin <= 420 ? 'shiftA' : 'general';
+    } else if (punchMin >= 750 && punchMin < 1140) {
+      // 12:30 - 19:00 -> Shift B (14:00)
+      chosenShiftKey = 'shiftB';
+    } else if (punchMin >= 1230 || punchMin < 240) {
+      // 20:30 - 04:00 -> Night Shift (22:00)
+      chosenShiftKey = 'night';
+    } else {
+      chosenShiftKey = fallbackShiftId;
+    }
+  }
+
+  const baseShift = STANDARD_FACTORY_SHIFTS[chosenShiftKey] || STANDARD_FACTORY_SHIFTS.general;
+
+  if (customOverride) {
+    return {
+      shiftId: baseShift.id,
+      shiftCode: baseShift.code,
+      shiftNameEn: baseShift.nameEn,
+      shiftNameBn: baseShift.nameBn,
+      shiftStart: customOverride.start || baseShift.start,
+      shiftEnd: customOverride.end || baseShift.end,
+      graceMinutes: 5,
+      breakMinutes: baseShift.breakMinutes,
+      crossesMidnight: baseShift.crossesMidnight,
+      isCustomOverride: true,
+      customNote: customOverride.note,
+    };
+  }
+
+  return {
+    shiftId: baseShift.id,
+    shiftCode: baseShift.code,
+    shiftNameEn: baseShift.nameEn,
+    shiftNameBn: baseShift.nameBn,
+    shiftStart: baseShift.start,
+    shiftEnd: baseShift.end,
+    graceMinutes: baseShift.graceMinutes,
+    breakMinutes: baseShift.breakMinutes,
+    crossesMidnight: baseShift.crossesMidnight,
+    isCustomOverride: false,
+  };
 }
 
 /**

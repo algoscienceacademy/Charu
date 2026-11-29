@@ -47,7 +47,7 @@ import {
 import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { toBanglaDigits } from '../data/translations';
 import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
-import { getEffectiveCustomShiftTime } from '../utils/rules';
+import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 import {
   EMPLOYEE_UPCOMING_SCHEDULE,
   LiveAttendanceEntry,
@@ -242,13 +242,22 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       times.sort((a, b) => a.min - b.min);
       const earliest = times[0] || null;
       const latest = times.length > 1 && times[times.length - 1].min > earliest.min ? times[times.length - 1] : null;
-      const customOverride = getEffectiveCustomShiftTime(emp?.schedule, selectedDate);
-      const shiftStartM = toMin(customOverride?.start || base.shiftStart) ?? 480;
-      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + 5 ? earliest.min - shiftStartM : 0;
+
+      // Determine shift dynamically from Roster (A, B, N, G), custom overrides, or punch time
+      const resolvedShift = resolveEmployeeShiftForDate(
+        emp?.schedule,
+        selectedDate,
+        earliest ? earliest.str : base.inAt,
+        (base.shiftId as any) || 'general'
+      );
+
+      const shiftStartM = toMin(resolvedShift.shiftStart) ?? 480;
+      const shiftEndM = toMin(resolvedShift.shiftEnd) ?? 1020;
+      const lateMinutes = !anyAdjusted && earliest && earliest.min > shiftStartM + resolvedShift.graceMinutes ? earliest.min - shiftStartM : 0;
       const isLate = lateMinutes > 0;
       const workedMinutes =
         earliest && latest
-          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? 60 : 0), 0)
+          ? Math.max(maxWorked, latest.min - earliest.min - (latest.min - earliest.min > 300 ? resolvedShift.breakMinutes : 0), 0)
           : maxWorked;
 
       const cadre: EmployeeCadre =
@@ -280,10 +289,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         designationNameBn: emp?.employment?.designationName || 'কর্মী',
         designationLevel: cadre === 'officer' ? 3 : 6,
         cadre,
-        shiftId: (base.shiftId as any) || 'general',
-        shiftNameEn: 'General Shift',
-        shiftNameBn: 'জেনারেল শিফট',
-        shiftSchedule: `${base.shiftStart || '08:00'} - ${base.shiftEnd || '17:00'}`,
+        shiftId: resolvedShift.shiftId,
+        shiftNameEn: resolvedShift.shiftNameEn,
+        shiftNameBn: resolvedShift.shiftNameBn,
+        shiftSchedule: `${resolvedShift.shiftStart} - ${resolvedShift.shiftEnd}`,
         inAt: earliest ? earliest.str : base.inAt,
         outAt: latest ? latest.str : base.outAt,
         status:
@@ -314,6 +323,13 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             : emp.employment?.type === 'contract'
               ? 'casual'
               : 'worker';
+        const resolvedAbsentShift = resolveEmployeeShiftForDate(
+          emp?.schedule,
+          selectedDate,
+          null,
+          (emp?.schedule?.defaultShiftId as any) || 'general'
+        );
+
         entries.push({
           id: `absent-${emp.empId}-${selectedDate}`,
           empId: emp.empId,
@@ -331,10 +347,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
           designationNameBn: emp.employment.designationName || 'কর্মী',
           designationLevel: cadre === 'officer' ? 3 : 6,
           cadre,
-          shiftId: 'general',
-          shiftNameEn: 'General Shift',
-          shiftNameBn: 'জেনারেল শিফট',
-          shiftSchedule: '08:00 - 17:00',
+          shiftId: resolvedAbsentShift.shiftId,
+          shiftNameEn: resolvedAbsentShift.shiftNameEn,
+          shiftNameBn: resolvedAbsentShift.shiftNameBn,
+          shiftSchedule: `${resolvedAbsentShift.shiftStart} - ${resolvedAbsentShift.shiftEnd}`,
           inAt: null,
           outAt: null,
           status: 'absent',
