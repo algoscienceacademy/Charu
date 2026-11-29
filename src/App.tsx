@@ -226,28 +226,14 @@ const ROLE_SWITCHER_CONFIG: Record<
 };
 
 const getAvailableSwitchRoles = (baseRole?: Role): Role[] => {
-  const effectiveRole = baseRole || 'superAdmin';
-  switch (effectiveRole) {
-    case 'superAdmin':
-      return ['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
-    case 'gm':
-      return ['gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
-    case 'productionManager':
-      return ['productionManager', 'hod', 'assistantHod', 'employee'];
-    case 'hrManager':
-    case 'accounts':
-      return ['hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
-    case 'hrExecutive':
-      return ['hrExecutive', 'hod', 'assistantHod', 'employee'];
-    case 'hod':
-      return ['hod', 'assistantHod', 'employee'];
-    case 'assistantHod':
-    case 'supervisor':
-      return ['assistantHod', 'employee'];
-    case 'employee':
-    default:
-      return ['employee'];
+  if (!baseRole) return ['employee'];
+  if (baseRole === 'superAdmin') {
+    return ['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
   }
+  if (baseRole === 'employee') {
+    return ['employee'];
+  }
+  return [baseRole, 'employee'];
 };
 
 export default function App() {
