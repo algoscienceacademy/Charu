@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   email text UNIQUE NOT NULL,
   name_en text NOT NULL,
   name_bn text NOT NULL DEFAULT '',
-  role text NOT NULL DEFAULT 'employee' CHECK (role IN ('superAdmin','hrManager','hrExecutive','hod','supervisor','employee','accounts')),
+  role text NOT NULL DEFAULT 'employee' CHECK (role IN ('superAdmin','gm','productionManager','hrManager','hrExecutive','hod','assistantHod','supervisor','employee','accounts')),
   dept_ids text[] NOT NULL DEFAULT ARRAY['casting']::text[],
   dept_name_en text NOT NULL DEFAULT 'Casting & Moulding',
   dept_name_bn text NOT NULL DEFAULT 'কাস্টিং ও মোল্ডিং',
@@ -336,7 +336,7 @@ DECLARE
   v_dept_name_bn text := COALESCE(NULLIF(meta->>'dept_name_bn', ''), 'কাস্টিং ও মোল্ডিং');
   v_avatar text := COALESCE(NULLIF(meta->>'avatar_url', ''), 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80');
 BEGIN
-  IF v_role NOT IN ('superAdmin','hrManager','hrExecutive','hod','supervisor','employee','accounts') THEN
+  IF v_role NOT IN ('superAdmin','gm','productionManager','hrManager','hrExecutive','hod','assistantHod','supervisor','employee','accounts') THEN
     v_role := 'employee';
   END IF;
 

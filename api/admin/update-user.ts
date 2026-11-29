@@ -103,11 +103,15 @@ function buildCharuCredentialEmail(params: {
   const roleMeta =
     params.role === 'superAdmin'
       ? { title: 'Super Admin', accessNote: 'Full System Administration, RBAC Control & All Views' }
-      : ['hrManager', 'hrExecutive'].includes(params.role)
-        ? { title: 'Admin (HR Management)', accessNote: 'HR Administration, Onboarding, Approvals & Reports' }
-        : ['hod', 'supervisor'].includes(params.role)
-          ? { title: 'HOD (Head of Department)', accessNote: 'Departmental Supervision, Leave & Late Approvals' }
-          : { title: 'Employee', accessNote: 'Personal Attendance, Leave Requests & Self-Service Portal' };
+      : params.role === 'gm'
+        ? { title: 'General Manager (GM)', accessNote: 'Factory Top Authority, Final Leave Approvals & Full Analytics' }
+        : params.role === 'productionManager'
+          ? { title: 'Production Manager (PM)', accessNote: 'Plant Operations, Roster Management & HOD Leave Approvals' }
+          : ['hrManager', 'hrExecutive'].includes(params.role)
+            ? { title: params.role === 'hrManager' ? 'Admin (HR Manager)' : 'HR Executive', accessNote: 'HR Administration, Onboarding, Approvals & Reports' }
+            : ['hod', 'assistantHod', 'supervisor'].includes(params.role)
+              ? { title: params.role === 'assistantHod' ? 'Assistant HOD' : 'HOD (Head of Department)', accessNote: 'Departmental Supervision, Leave & Late Approvals' }
+              : { title: 'Employee', accessNote: 'Personal Attendance, Leave Requests & Self-Service Portal' };
 
   const roleTitle = roleMeta.title;
   const subject = `Charu Ceramic Industries Ltd. — Your ${roleTitle} Portal Credentials`;
@@ -259,7 +263,7 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ ok: false, error: 'User uid is required.' });
     }
 
-    const validRoles = ['superAdmin', 'hrManager', 'hrExecutive', 'hod', 'supervisor', 'employee', 'accounts'];
+    const validRoles = ['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'supervisor', 'employee', 'accounts'];
     const safeRole = validRoles.includes(role) ? role : 'employee';
     const cleanEmail = String(email || '').trim().toLowerCase();
 
