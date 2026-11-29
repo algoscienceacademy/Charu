@@ -1780,6 +1780,16 @@ export default function App() {
                 locale={locale}
                 isMonthLocked={isMonthLocked}
                 canLock={canAccess('execute_month_lock')}
+                canViewAllSections={
+                  currentUser.role === 'superAdmin'
+                    ? true
+                    : canAccess('view_salary_sheet_all_sections')
+                }
+                currentEmpId={currentUser.empId}
+                currentUserDeptIds={currentUser.deptIds}
+                currentUserDeptName={currentUser.deptNameEn}
+                leaveRequests={leaveRequests}
+                holidays={holidays}
                 onToggleMonthLock={(locked, reason) => {
                   setIsMonthLocked(locked);
                   const aud: AuditLogItem = {
@@ -1789,10 +1799,10 @@ export default function App() {
                     actorRole: currentUser.role,
                     action: locked ? 'month.lock' : 'month.reopen',
                     targetCollection: 'attendanceMonths',
-                    targetId: '2026-10',
+                    targetId: '2026-11',
                     details: locked
-                      ? 'Locked and sealed October 2026 attendance records.'
-                      : `Reopened October 2026. Reason: ${reason}`,
+                      ? 'Locked and sealed November 2026 attendance records.'
+                      : `Reopened November 2026. Reason: ${reason}`,
                     timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
                   };
                   setAuditLogs(prev => [aud, ...prev]);

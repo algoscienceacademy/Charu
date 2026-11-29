@@ -584,6 +584,199 @@ export const RolePermissionControl: React.FC<RolePermissionControlProps> = ({
           })}
         </div>
 
+        {/* Month Close & Salary Input Role & Section Scope Card */}
+        <div className="pt-4 border-t border-white/10 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="text-xs font-extrabold text-white flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                <span>
+                  {locale === 'bn'
+                    ? 'মাস ক্লোজ ও বেতন ইনপুট — রোল ও সেকশন ক্ষমতা বণ্টন'
+                    : 'Month Close & Salary Input Sheet — Role & Section Scope'}
+                </span>
+              </h4>
+              <p className="text-[11px] text-white/70 mt-0.5">
+                {locale === 'bn'
+                  ? 'কাদেরকে মাস ক্লোজ ও বেতন ইনপুট সেকশন দেখার পারমিশন দেওয়া হবে এবং কে শুধু নিজ সেকশন নাকি সকল সেকশন দেখতে পারবে তা নির্ধারণ করুন।'
+                  : 'Assign who can access Month Close & Salary Input, and restrict each role to Own Section or All Sections.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            {[
+              {
+                roleKey: 'superAdmin' as HierarchyRole,
+                title: locale === 'bn' ? 'সুপার অ্যাডমিন' : 'Super Admin',
+                badge: locale === 'bn' ? 'সর্বোচ্চ স্তর' : 'ROOT',
+                color: 'text-amber-400',
+                border: 'border-amber-500/30',
+                type: 'superAdmin',
+              },
+              {
+                roleKey: 'gm' as HierarchyRole,
+                title: locale === 'bn' ? 'জেনারেল ম্যানেজার (GM)' : 'General Manager (GM)',
+                badge: locale === 'bn' ? 'টপ এক্সিকিউটিভ' : 'TOP EXEC',
+                color: 'text-indigo-400',
+                border: 'border-indigo-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'productionManager' as HierarchyRole,
+                title: locale === 'bn' ? 'প্রোডাকশন ম্যানেজার (PM)' : 'Production Manager (PM)',
+                badge: locale === 'bn' ? 'অপারেশনস হেড' : 'PLANT HEAD',
+                color: 'text-emerald-400',
+                border: 'border-emerald-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'admin' as HierarchyRole,
+                title: locale === 'bn' ? 'এইচআর অ্যাডমিন ম্যানেজার' : 'HR Admin Manager',
+                badge: locale === 'bn' ? 'এইচআর প্রশাসন' : 'HR ADMIN',
+                color: 'text-red-400',
+                border: 'border-red-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'hrExecutive' as HierarchyRole,
+                title: locale === 'bn' ? 'এইচআর এক্সিকিউটিভ' : 'HR Executive',
+                badge: locale === 'bn' ? 'এইচআর ডেস্ক' : 'HR DESK',
+                color: 'text-sky-300',
+                border: 'border-sky-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'hod' as HierarchyRole,
+                title: locale === 'bn' ? 'বিভাগীয় প্রধান (HOD)' : 'Head of Dept (HOD)',
+                badge: locale === 'bn' ? 'সেকশন হেড' : 'DEPT HEAD',
+                color: 'text-amber-300',
+                border: 'border-amber-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'assistantHod' as HierarchyRole,
+                title: locale === 'bn' ? 'অ্যাসিস্ট্যান্ট এইচওডি' : 'Assistant HOD',
+                badge: locale === 'bn' ? 'সহকারী প্রধান' : 'ASST HOD',
+                color: 'text-teal-300',
+                border: 'border-teal-500/30',
+                type: 'configurable',
+              },
+              {
+                roleKey: 'employee' as HierarchyRole,
+                title: locale === 'bn' ? 'সাধারণ কর্মী (Employee)' : 'General Employee',
+                badge: locale === 'bn' ? 'সেলফ সার্ভিস' : 'SELF',
+                color: 'text-rose-300',
+                border: 'border-rose-500/30',
+                type: 'configurable',
+              },
+            ].map(item => {
+              const isSalaryOn = permissions[item.roleKey]?.view_salary_sheet_export ?? false;
+              const isAllSections = permissions[item.roleKey]?.view_salary_sheet_all_sections ?? false;
+
+              if (item.type === 'superAdmin') {
+                return (
+                  <div key={`sal-${item.roleKey}`} className={`bg-white/5 border ${item.border} rounded-xl p-3.5 space-y-2 flex flex-col justify-between`}>
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className={`font-extrabold ${item.color}`}>{item.title}</span>
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">{item.badge}</span>
+                      </div>
+                      <div className="text-[11px] text-white/70 mt-1.5">
+                        {locale === 'bn'
+                          ? 'কারখানার সকল সেকশনের বেতন প্রসেসিং ও মাস ক্লোজ পূর্ণ ক্ষমতা।'
+                          : 'Full access to all sections for salary export & month lock.'}
+                      </div>
+                    </div>
+                    <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold text-[10px] border border-emerald-500/30 text-center">
+                      {locale === 'bn' ? '✓ সকল সেকশন চালু' : '✓ All Sections Enabled'}
+                    </span>
+                  </div>
+                );
+              }
+
+              return (
+                <div key={`sal-${item.roleKey}`} className={`bg-white/5 border ${item.border} rounded-xl p-3.5 space-y-2.5 flex flex-col justify-between`}>
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className={`font-extrabold ${item.color}`}>{item.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdatePermissions(toggleRolePermission(permissions, item.roleKey, 'view_salary_sheet_export'));
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold cursor-pointer transition ${
+                          isSalaryOn
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-white/10 text-white/70'
+                        }`}
+                      >
+                        {isSalaryOn
+                          ? locale === 'bn' ? '✓ চালু (ON)' : '✓ ON'
+                          : locale === 'bn' ? '✕ বন্ধ (OFF)' : '✕ OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isSalaryOn ? (
+                    <div className="pt-2 border-t border-white/10 space-y-1.5">
+                      <div className="text-[10px] font-bold text-white/70 flex items-center justify-between">
+                        <span>{locale === 'bn' ? 'দেখার সীমা (Scope):' : 'Visibility Scope:'}</span>
+                        <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded ${
+                          isAllSections ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'
+                        }`}>
+                          {isAllSections
+                            ? (locale === 'bn' ? 'সকল সেকশন' : 'All Sections')
+                            : (locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Section Only')}
+                        </span>
+                      </div>
+                      <div className="flex gap-1 bg-black/40 p-1 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isAllSections) {
+                              onUpdatePermissions(
+                                toggleRolePermission(permissions, item.roleKey, 'view_salary_sheet_all_sections')
+                              );
+                            }
+                          }}
+                          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-extrabold cursor-pointer transition text-center ${
+                            !isAllSections
+                              ? 'bg-[#EC1C24] text-white shadow-xs'
+                              : 'text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Only'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isAllSections) {
+                              onUpdatePermissions(
+                                toggleRolePermission(permissions, item.roleKey, 'view_salary_sheet_all_sections')
+                              );
+                            }
+                          }}
+                          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-extrabold cursor-pointer transition text-center ${
+                            isAllSections
+                              ? 'bg-emerald-500 text-slate-950 shadow-xs'
+                              : 'text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {locale === 'bn' ? 'সকল সেকশন' : 'All Sections'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-2 border-t border-white/10 text-[10px] text-white/40 italic">
+                      {locale === 'bn' ? 'বেতন ইনপুট সেকশন বন্ধ' : 'Salary input sheet is disabled'}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
         {/* Roster Upload & Manual Update RBAC Strip */}
         <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div>
