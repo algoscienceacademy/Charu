@@ -51,6 +51,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
 
   // Create / Edit User Form
   const [showForm, setShowForm] = useState(false);
+  const formRef = React.useRef<HTMLDivElement>(null);
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [deliveryEmail, setDeliveryEmail] = useState('');
@@ -127,6 +128,9 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
   const openCreateForm = () => {
     resetForm();
     setShowForm(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const openEditForm = (u: UserSession) => {
@@ -145,6 +149,9 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
     setDeptId(resolved.id);
     setSendEmail(true);
     setShowForm(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
   };
 
   const handleSaveSmtp = async (e: React.FormEvent) => {
@@ -520,19 +527,39 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
         </div>
       )}
 
-      {/* Create / Edit User Form */}
+      {/* Create / Edit User Form Modal / Drawer */}
       {showForm && (
-        <form onSubmit={handleSubmitUser} autoComplete="off" className="p-4 sm:p-5 bg-gray-50 border-b border-gray-200 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-[#2A1A1B]">
-              {editingUid
-                ? isBn ? 'ইউজার তথ্য ও রোল আপডেট করুন' : 'Update User, Role & Credentials'
-                : isBn ? 'নতুন Admin / HOD / Employee তৈরি করুন' : 'Create New Admin / HOD / Employee'}
-            </span>
-            <button type="button" onClick={resetForm} className="text-gray-400 hover:text-gray-700">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            ref={formRef}
+            onSubmit={handleSubmitUser}
+            autoComplete="off"
+            className="w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-gray-200 p-6 space-y-4 my-8 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-red-50 text-[#EC1C24]">
+                  {editingUid ? <Pencil className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#2A1A1B]">
+                    {editingUid
+                      ? isBn ? 'ইউজার তথ্য ও রোল এডিট করুন' : 'Edit User, Role & Credentials'
+                      : isBn ? 'নতুন Admin / HOD / Employee তৈরি করুন' : 'Create New Admin / HOD / Employee'}
+                  </h3>
+                  <p className="text-[11px] text-gray-500">
+                    {isBn ? 'সুপাবেস ডাটাবেজ ও ক্রেডেনশিয়াল আপডেট' : 'Update Supabase authentication & user profile'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -666,14 +693,14 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
               <button
                 type="button"
                 onClick={resetForm}
-                className="px-4 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-600"
+                className="px-4 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-600 hover:bg-gray-100 transition"
               >
                 {isBn ? 'বাতিল' : 'Cancel'}
               </button>
               <button
                 type="submit"
                 disabled={savingUser}
-                className="px-4 py-2 rounded-xl bg-[#EC1C24] text-white text-xs font-bold disabled:opacity-50"
+                className="px-5 py-2 rounded-xl bg-[#EC1C24] hover:bg-[#d1171e] text-white text-xs font-bold disabled:opacity-50 transition shadow-md"
               >
                 {savingUser
                   ? isBn ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'
@@ -684,6 +711,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
             </div>
           </div>
         </form>
+        </div>
       )}
 
       {/* Search Bar by ID / Name / Email */}
