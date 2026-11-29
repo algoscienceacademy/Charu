@@ -1,5 +1,13 @@
 const { app, BrowserWindow, shell, ipcMain } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const dotenv = require('dotenv');
+
+// Load environment variables (.env) for Electron
+const envPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envPath)) {
+  dotenv.config({ path: envPath });
+}
 
 let mainWindow = null;
 
@@ -49,6 +57,11 @@ function createWindow() {
     mainWindow = null;
   });
 }
+
+// Handle sync environment request from renderer
+ipcMain.on('get-env', (event, key) => {
+  event.returnValue = process.env[key] || '';
+});
 
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();

@@ -4,4 +4,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   isElectron: true,
   appVersion: '1.0.0',
+  getEnv: (key) => ipcRenderer.sendSync('get-env', key),
 });

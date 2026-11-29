@@ -1,9 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
 
+// Read URL & Key from Vite env, or dynamically from Electron bridge / .env
+const electronEnvUrl = typeof window !== 'undefined' && (window as any).electronAPI?.getEnv ? (window as any).electronAPI.getEnv('VITE_SUPABASE_URL') || (window as any).electronAPI.getEnv('SUPABASE_URL') : '';
+const electronEnvKey = typeof window !== 'undefined' && (window as any).electronAPI?.getEnv ? (window as any).electronAPI.getEnv('VITE_SUPABASE_ANON_KEY') || (window as any).electronAPI.getEnv('SUPABASE_ANON_KEY') : '';
+
 const supabaseUrl =
-  import.meta.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co';
+  electronEnvUrl || import.meta.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co';
 const supabaseAnonKey =
-  import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
+  electronEnvKey || import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
