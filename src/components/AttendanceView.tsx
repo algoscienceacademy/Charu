@@ -26,7 +26,7 @@ import {
 import { AttendanceAdjustment, AttendanceRecord, Employee, Holiday, LeaveRequest, Locale, Role, Shift } from '../types';
 import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
 import { LiveAttendanceMonitor } from './LiveAttendanceMonitor';
 import { ExcelAttendanceDatabase } from './ExcelAttendanceDatabase';
@@ -358,10 +358,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     if (selfEmp) {
       if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
       if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
-      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
-      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      // Only include deptName if no specific section is present
+      if (!selfEmp.employment?.sectionId && !selfEmp.employment?.sectionName) {
+        if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+        if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      }
     }
-    return Array.from(tokens);
+    return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
 
   const filteredEmployees = useMemo(() => {
@@ -370,16 +373,18 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         if (allowedDeptTokens.length === 0) {
           if (emp.empId !== currentEmpId && emp.deviceCode !== currentEmpId) return false;
         } else {
-          const hay = [
-            emp.employment?.deptId,
-            emp.employment?.sectionId,
-            emp.employment?.deptName,
-            emp.employment?.sectionName,
-          ]
-            .filter(Boolean)
-            .map(s => String(s).toLowerCase());
-          const matchesOwn = hay.some(v => allowedDeptTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
-          if (!matchesOwn) return false;
+          const matchesOwn = isEntityInAllowedSections(
+            {
+              deptId: emp.employment?.deptId,
+              sectionId: emp.employment?.sectionId,
+              deptName: emp.employment?.deptName,
+              sectionName: emp.employment?.sectionName,
+            },
+            allowedDeptTokens
+          );
+          if (!matchesOwn && emp.empId !== currentEmpId && emp.deviceCode !== currentEmpId) {
+            return false;
+          }
         }
       } else if (selectedDept !== 'all') {
         const dId = (emp.employment?.deptId || '').toLowerCase();

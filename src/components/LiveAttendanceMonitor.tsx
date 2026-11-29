@@ -46,7 +46,7 @@ import {
 } from 'lucide-react';
 import { AttendanceRecord, Employee, Locale, Role } from '../types';
 import { toBanglaDigits } from '../data/translations';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
 import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 import {
   EMPLOYEE_UPCOMING_SCHEDULE,
@@ -141,8 +141,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     if (selfEmp) {
       if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
       if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
-      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
-      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      if (!selfEmp.employment?.sectionId && !selfEmp.employment?.sectionName) {
+        if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+        if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      }
     }
     return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
@@ -386,15 +388,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       return liveEntries.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
     }
     return liveEntries.filter(e => {
-      const hay = [
-        e.deptId,
-        e.deptNameEn,
-        e.sectionId,
-        e.sectionNameEn,
-      ]
-        .filter(Boolean)
-        .map(s => s.toLowerCase());
-      return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+      const match = isEntityInAllowedSections(
+        {
+          deptId: e.deptId,
+          sectionId: e.sectionId,
+          deptNameEn: e.deptNameEn,
+          sectionNameEn: e.sectionNameEn,
+        },
+        hodAllowedTokens
+      );
+      return match || e.empId === currentEmpId || e.deviceCode === currentEmpId;
     });
   }, [liveEntries, perspective, currentRole, currentEmpId, hodAllowedTokens, canViewAllSections]);
 

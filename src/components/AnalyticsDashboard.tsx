@@ -31,7 +31,7 @@ import {
   OvertimeRecord,
   Role,
 } from '../types';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
 import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
 import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 
@@ -88,10 +88,12 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     if (selfEmp) {
       if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
       if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
-      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
-      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      if (!selfEmp.employment?.sectionId && !selfEmp.employment?.sectionName) {
+        if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+        if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      }
     }
-    return Array.from(tokens);
+    return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'trends' | 'findings'>(
@@ -122,15 +124,16 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         base = base.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
       } else {
         base = base.filter(e => {
-          const hay = [
-            e.employment?.sectionId,
-            e.employment?.sectionName,
-            e.employment?.deptId,
-            e.employment?.deptName,
-          ]
-            .filter(Boolean)
-            .map(s => String(s).toLowerCase());
-          return hay.some(v => allowedDeptTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+          const match = isEntityInAllowedSections(
+            {
+              deptId: e.employment?.deptId,
+              sectionId: e.employment?.sectionId,
+              deptName: e.employment?.deptName,
+              sectionName: e.employment?.sectionName,
+            },
+            allowedDeptTokens
+          );
+          return match || e.empId === currentEmpId || e.deviceCode === currentEmpId;
         });
       }
     } else if (selectedSection !== 'all') {

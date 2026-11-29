@@ -27,7 +27,7 @@ import {
 import * as XLSX from 'xlsx';
 import { AttendanceRecord, Employee, LeaveApprovalStep, LeaveBalance, LeaveRequest, LeaveType, Locale, Role } from '../types';
 import { formatLocalizedDate, formatLocalizedNumber, toBanglaDigits } from '../data/translations';
-import { CHARU_FACTORY_SECTIONS } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
 import { calculateLeaveAvailability } from '../utils/rules';
 
 interface LeaveManagementProps {
@@ -151,8 +151,10 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
     if (selfEmp) {
       if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
       if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
-      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
-      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      if (!selfEmp.employment?.sectionId && !selfEmp.employment?.sectionName) {
+        if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+        if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      }
     }
     return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);

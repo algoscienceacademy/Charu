@@ -27,7 +27,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { Employee, Holiday, Locale, Role, Shift, DayOffRequest } from '../types';
-import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, resolveOfficialSection, isEntityInAllowedSections } from '../data/charuSectionsData';
 import { formatLocalizedDate, toBanglaDigits } from '../data/translations';
 import { upsertCustomShiftOverride } from '../services/supabaseService';
 
@@ -108,8 +108,10 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
     if (selfEmp) {
       if (selfEmp.employment?.sectionId) tokens.add(selfEmp.employment.sectionId.trim().toLowerCase());
       if (selfEmp.employment?.sectionName) tokens.add(selfEmp.employment.sectionName.trim().toLowerCase());
-      if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
-      if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      if (!selfEmp.employment?.sectionId && !selfEmp.employment?.sectionName) {
+        if (selfEmp.employment?.deptId) tokens.add(selfEmp.employment.deptId.trim().toLowerCase());
+        if (selfEmp.employment?.deptName) tokens.add(selfEmp.employment.deptName.trim().toLowerCase());
+      }
     }
     return Array.from(tokens).filter(Boolean);
   }, [currentUserDeptIds, currentUserDeptName, employees, currentEmpId]);
@@ -122,15 +124,16 @@ export const ShiftsAndRoster: React.FC<ShiftsAndRosterProps> = ({
         return employees.filter(e => e.empId === currentEmpId);
       }
       return employees.filter(e => {
-        const hay = [
-          e.employment?.sectionId,
-          e.employment?.sectionName,
-          e.employment?.deptId,
-          e.employment?.deptName,
-        ]
-          .filter(Boolean)
-          .map(s => String(s).toLowerCase());
-        return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+        const match = isEntityInAllowedSections(
+          {
+            deptId: e.employment?.deptId,
+            sectionId: e.employment?.sectionId,
+            deptName: e.employment?.deptName,
+            sectionName: e.employment?.sectionName,
+          },
+          hodAllowedTokens
+        );
+        return match || e.empId === currentEmpId;
       });
     }
     return [];

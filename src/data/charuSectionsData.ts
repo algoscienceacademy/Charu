@@ -220,3 +220,84 @@ export function resolveOfficialSection(raw?: string | null): FactorySection {
   );
   return partial || CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
 }
+
+/**
+ * Check if a given raw employee record / department info strictly belongs to one of the allowed sections.
+ * Prevents umbrella department words (like "engineering", "quality", "production", "admin")
+ * from bleeding other sub-sections (e.g. Mechanical into Electrical).
+ */
+export function isEntityInAllowedSections(
+  entity: {
+    deptId?: string | null;
+    sectionId?: string | null;
+    deptName?: string | null;
+    sectionName?: string | null;
+    deptNameEn?: string | null;
+    sectionNameEn?: string | null;
+  },
+  allowedSectionTokens: string[]
+): boolean {
+  if (!allowedSectionTokens || allowedSectionTokens.length === 0) return false;
+
+  // Resolve canonical section IDs for all allowed tokens (excluding generic umbrella words)
+  const genericUmbrellas = new Set(['all', 'engineering', 'production', 'quality', 'general', 'factory']);
+  const allowedCanonicalIds = new Set<string>();
+
+  for (const tok of allowedSectionTokens) {
+    const cleanTok = String(tok || '').trim().toLowerCase();
+    if (!cleanTok || genericUmbrellas.has(cleanTok)) continue;
+
+    // Check direct ID or alias in master list
+    const found = CHARU_FACTORY_SECTIONS.find(
+      s =>
+        s.id.toLowerCase() === cleanTok ||
+        s.nameEn.toLowerCase() === cleanTok ||
+        (s.aliases || []).includes(cleanTok)
+    );
+    if (found) {
+      allowedCanonicalIds.add(found.id.toLowerCase());
+    } else {
+      allowedCanonicalIds.add(cleanTok);
+    }
+  }
+
+  // If only generic tokens were provided (e.g. 'all')
+  if (allowedCanonicalIds.size === 0) return true;
+
+  // Resolve canonical section ID for the entity. Section ID/Name has strictly higher specificity than Dept ID.
+  const specificEntitySection =
+    entity.sectionId ||
+    entity.sectionName ||
+    entity.sectionNameEn ||
+    entity.deptName ||
+    entity.deptNameEn ||
+    entity.deptId ||
+    '';
+
+  const cleanEntitySection = String(specificEntitySection).trim().toLowerCase();
+  const canonicalEntity = CHARU_FACTORY_SECTIONS.find(
+    s =>
+      s.id.toLowerCase() === cleanEntitySection ||
+      s.nameEn.toLowerCase() === cleanEntitySection ||
+      (s.aliases || []).includes(cleanEntitySection)
+  );
+
+  const entityCanonicalId = canonicalEntity ? canonicalEntity.id.toLowerCase() : cleanEntitySection;
+
+  if (allowedCanonicalIds.has(entityCanonicalId)) {
+    return true;
+  }
+
+  // Also check if any direct field matches allowed canonical IDs
+  const fields = [
+    entity.sectionId,
+    entity.sectionName,
+    entity.sectionNameEn,
+    entity.deptName,
+    entity.deptNameEn,
+  ]
+    .filter(Boolean)
+    .map(f => String(f).trim().toLowerCase());
+
+  return fields.some(f => allowedCanonicalIds.has(f));
+}
