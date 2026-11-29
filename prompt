@@ -31,3 +31,19 @@
     With Suba Base already in your mindset, inspect my Charu HCM project and set up a secure, centralized network configuration for factory LAN access from many computers, with a future HTTPS domain. Remove hardcoded localhost, make server host, port and base URL configurable, and ensure role-based access for Admin, HOD, employee and attendance operators. Support multiple authorized computers over LAN, document routing between subnets, implement or repair the ZKTeco ADMS receiver on port 8580 or supported polling on 4370, map employee PINs to device IDs, handle duplicate punches and offline recovery, keep secrets server-side, don't expose ports publicly, use VPN or HTTPS for remote access, and give step by step setup instructions, files changed, environment variables, firewall rules, device settings, and tests to confirm live punches from all three machines reach the dashboard.
 
     
+
+
+
+npm run dev: লোকাল এক্সপ্রেস ও লাইভ ডেভ সার্ভার।
+
+  
+npm run build: ইউনিভার্সাল প্রোডাকশন বিল্ড (ওয়েব ও ইলেকট্রন উভয়ের জন্য dist ফোল্ডার তৈরি)।
+
+  
+npm run electron: সরাসরি ইলেকট্রন ডেস্কটপ অ্যাপ হিসেবে রান করা।
+
+  
+npm run electron:dev: লাইভ রিলোড সহ ইলেকট্রন ডেস্কটপ রান করা।
+
+  
+npm run electron:build: উইন্ডোজের জন্য ইনস্টলেবল ইনস্টলার (.exe / NSIS setup) তৈরি করা।
