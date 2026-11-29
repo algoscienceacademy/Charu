@@ -34,12 +34,30 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ ok: false, error: 'userId is required.' });
     }
 
-    const prof = await pgPool.query('SELECT email, emp_id FROM public.profiles WHERE id = $1', [userId]);
+    const prof = await pgPool.query('SELECT email, emp_id, avatar_url FROM public.profiles WHERE id = $1', [userId]);
+    const storageUrls: string[] = [];
     if (prof.rows[0]) {
+      if (prof.rows[0].avatar_url) storageUrls.push(String(prof.rows[0].avatar_url));
+      const empRows = await pgPool.query(
+        'SELECT photo_url FROM public.employees WHERE emp_id = $1 OR lower(work_email) = lower($2)',
+        [prof.rows[0].emp_id, prof.rows[0].email]
+      );
+      for (const r of empRows.rows) {
+        if (r.photo_url) storageUrls.push(String(r.photo_url));
+      }
       await pgPool.query('DELETE FROM public.employees WHERE emp_id = $1 OR lower(work_email) = lower($2)', [
         prof.rows[0].emp_id,
         prof.rows[0].email,
       ]);
+    }
+    for (const url of storageUrls) {
+      const m = url.match(/\/storage\/v1\/object\/(?:public|sign)\/(avatars|documents)\/([^?#]+)/i);
+      if (m) {
+        await pgPool.query('DELETE FROM storage.objects WHERE bucket_id = $1 AND name = $2', [
+          m[1].toLowerCase(),
+          decodeURIComponent(m[2]).replace(/^\/+/, ''),
+        ]).catch(() => {});
+      }
     }
     await pgPool.query('DELETE FROM public.profiles WHERE id = $1', [userId]);
     await pgPool.query('DELETE FROM auth.identities WHERE user_id = $1', [userId]);

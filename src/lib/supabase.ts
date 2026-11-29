@@ -140,3 +140,53 @@ export async function uploadFileToStorage(
   const { data } = supabase.storage.from(bucket).getPublicUrl(cleanPath);
   return data.publicUrl;
 }
+
+/**
+ * Extract { bucket, path } from a Supabase Storage public/signed URL.
+ */
+export function extractStorageLocation(
+  urlOrPath: string
+): { bucket: 'avatars' | 'documents'; path: string } | null {
+  if (!urlOrPath || urlOrPath.startsWith('data:')) return null;
+  const match = urlOrPath.match(/\/storage\/v1\/object\/(?:public|sign)\/(avatars|documents)\/([^?#]+)/i);
+  if (match) {
+    return {
+      bucket: match[1].toLowerCase() as 'avatars' | 'documents',
+      path: decodeURIComponent(match[2]).replace(/^\/+/, ''),
+    };
+  }
+  return null;
+}
+
+/**
+ * Delete a file from Supabase Storage by its public URL or explicit bucket+path.
+ * Safely no-ops for external placeholder URLs (e.g., Unsplash) or data URLs.
+ */
+export async function deleteFileFromStorage(
+  urlOrPath: string,
+  defaultBucket: 'avatars' | 'documents' = 'avatars'
+): Promise<boolean> {
+  if (!urlOrPath || urlOrPath.startsWith('data:')) return false;
+
+  const extracted = extractStorageLocation(urlOrPath);
+  let bucket: 'avatars' | 'documents' = defaultBucket;
+  let cleanPath = '';
+
+  if (extracted) {
+    bucket = extracted.bucket;
+    cleanPath = extracted.path;
+  } else if (!/^https?:\/\//i.test(urlOrPath)) {
+    cleanPath = urlOrPath.replace(/^\/+/, '');
+  } else {
+    return false; // External URL (not Supabase Storage)
+  }
+
+  if (!cleanPath) return false;
+
+  const { error } = await supabase.storage.from(bucket).remove([cleanPath]);
+  if (error) {
+    console.warn('Supabase storage delete note:', error.message);
+    return false;
+  }
+  return true;
+}

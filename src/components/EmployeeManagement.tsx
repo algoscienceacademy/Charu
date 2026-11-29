@@ -39,7 +39,7 @@ import { toBanglaDigits } from '../data/translations';
 import { CharuCvOnboardingForm } from './CharuCvOnboardingForm';
 import { ExcelOnboardingImport, ImportedExcelEmployee } from './ExcelOnboardingImport';
 import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
-import { uploadFileToStorage } from '../lib/supabase';
+import { uploadFileToStorage, deleteFileFromStorage } from '../lib/supabase';
 
 interface EmployeeManagementProps {
   employees: Employee[];
@@ -167,12 +167,18 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     };
     reader.readAsDataURL(file);
 
+    const previousEditPhotoUrl = editPhotoUrl;
     try {
       setIsUploadingEditPhoto(true);
       const ext = file.name.split('.').pop() || 'jpg';
       const path = `employee-photos/${editingEmp.empId}-${Date.now()}.${ext}`;
       const url = await uploadFileToStorage('avatars', path, file);
-      if (url) setEditPhotoUrl(url);
+      if (url) {
+        setEditPhotoUrl(url);
+        if (previousEditPhotoUrl && previousEditPhotoUrl !== url) {
+          deleteFileFromStorage(previousEditPhotoUrl).catch(() => {});
+        }
+      }
     } catch (err) {
       console.warn('Storage upload note:', err);
     } finally {
@@ -644,27 +650,51 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
             <form onSubmit={handleSaveEdit} className="space-y-5 pt-4 text-xs font-bold">
               {/* Photo Box & Basic Info */}
               <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <div className="relative group shrink-0">
-                  <img
-                    src={editPhotoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'}
-                    alt="Employee"
-                    className="w-20 h-24 object-cover rounded-xl border-2 border-slate-300 shadow-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => editPhotoInputRef.current?.click()}
-                    className="absolute inset-0 bg-black/50 text-white rounded-xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1 text-[10px] font-black"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>ছবি পরিবর্তন</span>
-                  </button>
-                  <input
-                    ref={editPhotoInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleEditPhotoSelect}
-                    className="hidden"
-                  />
+                <div className="flex flex-col items-center gap-1.5 shrink-0">
+                  <div className="relative group">
+                    <img
+                      src={editPhotoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'}
+                      alt="Employee"
+                      className="w-20 h-24 object-cover rounded-xl border-2 border-slate-300 shadow-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => editPhotoInputRef.current?.click()}
+                      className="absolute inset-0 bg-black/50 text-white rounded-xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1 text-[10px] font-black"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{isUploadingEditPhoto ? 'আপলোড হচ্ছে...' : 'ছবি পরিবর্তন'}</span>
+                    </button>
+                    <input
+                      ref={editPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleEditPhotoSelect}
+                      className="hidden"
+                    />
+                  </div>
+                  {editPhotoUrl && !editPhotoUrl.includes('images.unsplash.com') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const defaultAvatar = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150';
+                        const oldUrl = editPhotoUrl;
+                        setEditPhotoUrl(defaultAvatar);
+                        await deleteFileFromStorage(oldUrl).catch(() => {});
+                        if (editingEmp && onUpdateEmployee) {
+                          onUpdateEmployee({
+                            ...editingEmp,
+                            photoUrl: defaultAvatar,
+                          });
+                        }
+                      }}
+                      className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-[10px] font-extrabold flex items-center gap-1 transition cursor-pointer"
+                      title={locale === 'bn' ? 'সুপাবেস স্টোরেজ থেকে ছবি ডিলিট করুন' : 'Delete photo from Supabase Storage'}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{locale === 'bn' ? 'ছবি ডিলিট' : 'Delete Photo'}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">

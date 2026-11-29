@@ -37,7 +37,7 @@ import {
 import { Employee, LeaveBalance, Locale } from '../types';
 import { BANGLADESH_DISTRICTS } from '../data/districts';
 import { CHARU_FACTORY_SECTIONS, FactorySection } from '../data/charuSectionsData';
-import { uploadFileToStorage } from '../lib/supabase';
+import { uploadFileToStorage, deleteFileFromStorage } from '../lib/supabase';
 import { toBanglaDigits } from '../data/translations';
 import type { ImportedExcelEmployee } from './ExcelOnboardingImport';
 
@@ -297,12 +297,18 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
     reader.readAsDataURL(file);
 
     // Upload to Supabase Storage avatars
+    const previousPhotoUrl = photoUrl;
     try {
       setIsUploadingPhoto(true);
       const ext = file.name.split('.').pop() || 'jpg';
       const path = `employee-photos/${empId}-${Date.now()}.${ext}`;
       const publicUrl = await uploadFileToStorage('avatars', path, file);
-      if (publicUrl) setPhotoUrl(publicUrl);
+      if (publicUrl) {
+        setPhotoUrl(publicUrl);
+        if (previousPhotoUrl && previousPhotoUrl !== publicUrl) {
+          deleteFileFromStorage(previousPhotoUrl).catch(() => {});
+        }
+      }
     } catch (err) {
       console.warn('Storage upload note:', err);
     } finally {
@@ -619,9 +625,15 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
                   <img src={photoUrl} alt="Employee" className="w-full h-full object-cover rounded-xl" />
                   <button
                     type="button"
-                    onClick={() => setPhotoUrl('')}
+                    onClick={() => {
+                      const urlToDelete = photoUrl;
+                      setPhotoUrl('');
+                      if (urlToDelete) {
+                        deleteFileFromStorage(urlToDelete).catch(() => {});
+                      }
+                    }}
                     className="absolute top-1 right-1 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow hover:bg-red-700 transition"
-                    title="Remove Photo"
+                    title={locale === 'bn' ? 'সুপাবেস স্টোরেজ থেকে ছবি ডিলিট করুন' : 'Delete Photo from Storage'}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

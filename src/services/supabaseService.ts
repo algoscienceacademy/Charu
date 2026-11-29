@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, deleteFileFromStorage } from '../lib/supabase';
 import {
   AttendanceAdjustment,
   AttendanceRecord,
@@ -973,8 +973,32 @@ export async function insertBiometricLog(log: {
 }
 
 export async function deleteEmployeeById(empId: string) {
+  const { data: existing } = await supabase
+    .from('employees')
+    .select('photo_url')
+    .eq('emp_id', empId)
+    .maybeSingle();
+
+  if (existing?.photo_url) {
+    await deleteFileFromStorage(existing.photo_url).catch(() => {});
+  }
+
   const { error } = await supabase.from('employees').delete().eq('emp_id', empId);
   if (error) throw error;
+
+  // Also remove any linked profile row for this employee ID
+  const { data: prof } = await supabase
+    .from('profiles')
+    .select('id, avatar_url')
+    .eq('emp_id', empId)
+    .maybeSingle();
+
+  if (prof?.avatar_url) {
+    await deleteFileFromStorage(prof.avatar_url).catch(() => {});
+  }
+  if (prof?.id) {
+    await supabase.from('profiles').delete().eq('id', prof.id);
+  }
 }
 
 // ============================================================================
