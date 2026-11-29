@@ -5,7 +5,7 @@
  * Conforms to PRD, App-Flow, Schema, TRD, and UI-Spec
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Home,
   Clock,
@@ -130,6 +130,124 @@ const FALLBACK_SESSION: UserSession = {
   avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
   locale: 'bn',
   active: true,
+};
+
+const ROLE_SWITCHER_CONFIG: Record<
+  Role,
+  {
+    icon: string;
+    bn: string;
+    en: string;
+    shortBn: string;
+    shortEn: string;
+    activeClass: string;
+  }
+> = {
+  superAdmin: {
+    icon: '👑',
+    bn: 'সুপার অ্যাডমিন',
+    en: 'Super Admin',
+    shortBn: 'সুপার',
+    shortEn: 'Super',
+    activeClass: 'bg-gradient-to-r from-amber-600 to-red-600 text-white shadow-sm ring-1 ring-amber-400/50',
+  },
+  gm: {
+    icon: '🛡️',
+    bn: 'জেনারেল ম্যানেজার',
+    en: 'General Manager',
+    shortBn: 'জিএম',
+    shortEn: 'GM',
+    activeClass: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-sm ring-1 ring-indigo-400/50',
+  },
+  productionManager: {
+    icon: '🏭',
+    bn: 'প্রোডাকশন ম্যানেজার',
+    en: 'Production Manager',
+    shortBn: 'পিএম',
+    shortEn: 'PM',
+    activeClass: 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white shadow-sm ring-1 ring-emerald-400/50',
+  },
+  hrManager: {
+    icon: '👔',
+    bn: 'এইচআর অ্যাডমিন',
+    en: 'HR Admin',
+    shortBn: 'অ্যাডমিন',
+    shortEn: 'Admin',
+    activeClass: 'bg-gradient-to-r from-red-600 to-rose-700 text-white shadow-sm ring-1 ring-red-400/50',
+  },
+  hrExecutive: {
+    icon: '📋',
+    bn: 'এইচআর এক্সিকিউটিভ',
+    en: 'HR Executive',
+    shortBn: 'এইচআর এক্সে.',
+    shortEn: 'HR Exec',
+    activeClass: 'bg-gradient-to-r from-sky-600 to-blue-700 text-white shadow-sm ring-1 ring-sky-400/50',
+  },
+  hod: {
+    icon: '📂',
+    bn: 'বিভাগীয় প্রধান',
+    en: 'Head of Dept',
+    shortBn: 'এইচওডি',
+    shortEn: 'HOD',
+    activeClass: 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm ring-1 ring-amber-400/50',
+  },
+  assistantHod: {
+    icon: '📑',
+    bn: 'অ্যাসিস্ট্যান্ট এইচওডি',
+    en: 'Assistant HOD',
+    shortBn: 'অ্যাসিস্ট্যান্ট',
+    shortEn: 'Asst HOD',
+    activeClass: 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-sm ring-1 ring-teal-400/50',
+  },
+  employee: {
+    icon: '👤',
+    bn: 'সাধারণ কর্মী',
+    en: 'General Employee',
+    shortBn: 'এমপ্লয়ী',
+    shortEn: 'Employee',
+    activeClass: 'bg-white text-zinc-950 font-black shadow-sm ring-1 ring-white/50',
+  },
+  supervisor: {
+    icon: '📑',
+    bn: 'সুপারভাইজার',
+    en: 'Supervisor',
+    shortBn: 'সুপারভাইজার',
+    shortEn: 'Supervisor',
+    activeClass: 'bg-teal-600 text-white shadow-sm',
+  },
+  accounts: {
+    icon: '💰',
+    bn: 'হিসাব বিভাগ',
+    en: 'Accounts',
+    shortBn: 'হিসাব',
+    shortEn: 'Accounts',
+    activeClass: 'bg-emerald-700 text-white shadow-sm',
+  },
+};
+
+const getAvailableSwitchRoles = (baseRole?: Role): Role[] => {
+  const effectiveRole = baseRole || 'superAdmin';
+  switch (effectiveRole) {
+    case 'superAdmin':
+      return ['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
+    case 'gm':
+      return ['gm', 'productionManager', 'hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
+    case 'productionManager':
+      return ['productionManager', 'hod', 'assistantHod', 'employee'];
+    case 'hrManager':
+    case 'accounts':
+      return ['hrManager', 'hrExecutive', 'hod', 'assistantHod', 'employee'];
+    case 'hrExecutive':
+      return ['hrExecutive', 'hod', 'assistantHod', 'employee'];
+    case 'hod':
+      return ['hod', 'assistantHod', 'employee'];
+    case 'assistantHod':
+    case 'supervisor':
+      return ['assistantHod', 'employee'];
+    case 'employee':
+    default:
+      return ['employee'];
+  }
 };
 
 export default function App() {
@@ -355,25 +473,25 @@ export default function App() {
 
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
-  // Role View Switcher (Admin: Admin/HOD/Employee | HOD: HOD/Employee | Employee: Employee only)
-  const isRealAdmin = authProfile ? isAdminRoleForOnboarding(authProfile.role) : false;
-  const isRealHod = authProfile ? ['hod', 'supervisor'].includes(authProfile.role) : false;
+  // Hierarchical Role View Switcher
+  const availableRoles = useMemo(() => {
+    return getAvailableSwitchRoles(authProfile?.role);
+  }, [authProfile?.role]);
+
   const handleSwitchRole = (role: Role) => {
-    if (!authProfile) return;
-    if (isRealAdmin) {
-      // Admin can view Admin, HOD, or Employee
-    } else if (isRealHod) {
-      // HOD can only view HOD or Employee
-      if (!['hod', 'supervisor', 'employee'].includes(role)) return;
-    } else {
-      // Employee can only view Employee
-      if (role !== authProfile.role) return;
-    }
-    const roleLabels: Record<string, { en: string; bn: string }> = {
-      hrManager: { en: 'Admin View', bn: 'অ্যাডমিন ভিউ' },
+    if (authProfile && !availableRoles.includes(role)) return;
+
+    const roleLabels: Record<Role, { en: string; bn: string }> = {
       superAdmin: { en: 'Super Admin View', bn: 'সুপার অ্যাডমিন ভিউ' },
-      hod: { en: 'HOD View', bn: 'এইচওডি (HOD) ভিউ' },
-      employee: { en: 'Employee View', bn: 'এমপ্লয়ী ভিউ' },
+      gm: { en: 'General Manager View', bn: 'জেনারেল ম্যানেজার (GM) ভিউ' },
+      productionManager: { en: 'Production Manager View', bn: 'প্রোডাকশন ম্যানেজার (PM) ভিউ' },
+      hrManager: { en: 'HR Admin View', bn: 'এইচআর অ্যাডমিন ম্যানেজার ভিউ' },
+      hrExecutive: { en: 'HR Executive View', bn: 'এইচআর এক্সিকিউটিভ ভিউ' },
+      hod: { en: 'HOD View', bn: 'এইচওডি (বিভাগীয় প্রধান) ভিউ' },
+      assistantHod: { en: 'Assistant HOD View', bn: 'সহকারী এইচওডি ভিউ' },
+      employee: { en: 'Employee View', bn: 'সাধারণ কর্মী ভিউ' },
+      supervisor: { en: 'Supervisor View', bn: 'সুপারভাইজার ভিউ' },
+      accounts: { en: 'Accounts View', bn: 'হিসাব ভিউ' },
     };
     const label = roleLabels[role] || { en: role, bn: role };
     triggerLoadingSplash(
@@ -382,10 +500,10 @@ export default function App() {
       locale === 'bn' ? `${label.bn} চালু হচ্ছে...` : `Switching to ${label.en}...`,
       false
     );
-    setCurrentUser({
-      ...authProfile,
+    setCurrentUser(prev => ({
+      ...prev,
       role,
-    });
+    }));
     if (!isAdminRoleForOnboarding(role) && (activeNav === 'employees' || activeNav === 'permissions')) {
       setActiveNav('workforceMap');
     }
@@ -910,54 +1028,40 @@ export default function App() {
             <span className="hidden xs:inline">{locale === 'bn' ? 'লোডার' : 'Splash'}</span>
           </button>
 
-          {/* 3 Hierarchy Role View Switcher (Admin: 3 tabs, HOD: 2 tabs, Employee: Employee only) */}
-          {isRealAdmin || isRealHod ? (
-            <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 p-0.5 sm:p-1 rounded-xl border border-white/15">
-              {isRealAdmin && (
-                <button
-                  onClick={() => handleSwitchRole('superAdmin')}
-                  className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                    ['superAdmin', 'hrManager', 'hrExecutive'].includes(currentUser.role)
-                      ? 'bg-[#EC1C24] text-white shadow-sm'
-                      : 'text-white/70 hover:text-white'
-                  }`}
-                  title={locale === 'bn' ? 'অ্যাডমিন ভিউ নির্বাচন করুন' : 'Select Admin View'}
-                >
-                  <span>👑</span>
-                  <span className="hidden sm:inline">{locale === 'bn' ? 'অ্যাডমিন' : 'Admin'}</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => handleSwitchRole('hod')}
-                className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                  ['hod', 'supervisor'].includes(currentUser.role)
-                    ? 'bg-[#FF6B57] text-white shadow-sm'
-                    : 'text-white/70 hover:text-white'
-                }`}
-                title={locale === 'bn' ? 'এইচওডি (HOD) ভিউ নির্বাচন করুন' : 'Select HOD View'}
-              >
-                <span>👔</span>
-                <span className="hidden sm:inline">{locale === 'bn' ? 'এইচওডি' : 'HOD'}</span>
-              </button>
-
-              <button
-                onClick={() => handleSwitchRole('employee')}
-                className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                  ['employee', 'accounts'].includes(currentUser.role)
-                    ? 'bg-white text-[#0D0D0D] shadow-sm'
-                    : 'text-white/70 hover:text-white'
-                }`}
-                title={locale === 'bn' ? 'এমপ্লয়ী ভিউ নির্বাচন করুন' : 'Select Employee View'}
-              >
-                <span>👤</span>
-                <span className="hidden sm:inline">{locale === 'bn' ? 'এমপ্লয়ী' : 'Employee'}</span>
-              </button>
+          {/* Hierarchical Role View Switcher */}
+          {availableRoles.length > 1 ? (
+            <div className="flex items-center gap-0.5 sm:gap-1 bg-black/40 p-0.5 sm:p-1 rounded-xl border border-white/15 backdrop-blur-md max-w-[280px] xs:max-w-[340px] sm:max-w-[460px] md:max-w-none overflow-x-auto scrollbar-none">
+              {availableRoles.map(r => {
+                const cfg = ROLE_SWITCHER_CONFIG[r] || {
+                  icon: '👤',
+                  bn: r,
+                  en: r,
+                  shortBn: r,
+                  shortEn: r,
+                  activeClass: 'bg-[#EC1C24] text-white shadow-sm',
+                };
+                const isCurrent = currentUser.role === r;
+                return (
+                  <button
+                    key={r}
+                    onClick={() => handleSwitchRole(r)}
+                    className={`px-2 py-1 rounded-lg text-[10px] sm:text-xs font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
+                      isCurrent
+                        ? cfg.activeClass
+                        : 'text-white/70 hover:text-white hover:bg-white/10'
+                    }`}
+                    title={locale === 'bn' ? `${cfg.bn} ভিউ নির্বাচন করুন` : `Select ${cfg.en} View`}
+                  >
+                    <span>{cfg.icon}</span>
+                    <span className="hidden sm:inline">{locale === 'bn' ? cfg.shortBn : cfg.shortEn}</span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <div className="px-2.5 py-1 rounded-xl bg-white/10 border border-white/15 text-[11px] font-bold text-white/90 flex items-center gap-1">
               <span>👤</span>
-              <span>{locale === 'bn' ? 'এমপ্লয়ী' : 'Employee'}</span>
+              <span>{locale === 'bn' ? 'সাধারণ কর্মী' : 'Employee'}</span>
             </div>
           )}
 
@@ -2043,6 +2147,11 @@ export default function App() {
                     currentRole={currentUser.role}
                     locale={locale}
                     currentEmpId={currentUser.empId}
+                    currentUserDeptIds={currentUser.deptIds}
+                    currentUserDeptName={currentUser.deptNameEn}
+                    canViewAllSections={canAccess('view_live_attendance_all_sections')}
+                    employees={employees}
+                    attendanceLogs={attendanceLogs}
                     isEmbeddedInHome={true}
                     onRequestAdjustment={() => handleOpenAdjustmentRequest(attendanceLogs[0])}
                     onNavigateLeaves={() => {

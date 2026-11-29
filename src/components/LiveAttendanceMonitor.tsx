@@ -119,10 +119,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
   // Determine natural perspective based strictly on logged-in user role
   const perspective: 'employee' | 'hod' | 'admin' = useMemo(() => {
     if (defaultPerspective) return defaultPerspective;
-    if (['superAdmin', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole)) {
+    if (['superAdmin', 'gm', 'productionManager', 'hrManager', 'hrExecutive', 'accounts'].includes(currentRole)) {
       return 'admin';
     }
-    if (currentRole === 'hod' || currentRole === 'supervisor') {
+    if (['hod', 'assistantHod', 'supervisor'].includes(currentRole)) {
       return 'hod';
     }
     return 'employee';
@@ -351,16 +351,21 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
     return entries;
   }, [employees, attendanceLogs, selectedDate]);
 
-  // Role-scoped entries: Admin (or canViewAllSections) = All, HOD = Own Section Only, Employee = Self Only
+  // Role-scoped entries:
+  // - Super Admin: Always all sections
+  // - Employee: Self only
+  // - If canViewAllSections === true: All sections
+  // - If canViewAllSections === false: strictly own section/department only (for GM, PM, Admin, HR Executive, HOD, Asst HOD)
   const scopedLiveEntries = useMemo(() => {
-    if (perspective === 'admin') return liveEntries;
+    if (currentRole === 'superAdmin') return liveEntries;
     if (perspective === 'employee') {
       return liveEntries.filter(
         e => e.empId === currentEmpId || e.deviceCode === currentEmpId
       );
     }
     if (canViewAllSections === true) return liveEntries;
-    // perspective === 'hod' and !canViewAllSections: strictly own section/department only
+
+    // Restricted scope: strictly own section/department only
     if (hodAllowedTokens.length === 0) {
       return liveEntries.filter(e => e.empId === currentEmpId || e.deviceCode === currentEmpId);
     }
@@ -375,18 +380,19 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         .map(s => s.toLowerCase());
       return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
     });
-  }, [liveEntries, perspective, currentEmpId, hodAllowedTokens, canViewAllSections]);
+  }, [liveEntries, perspective, currentRole, currentEmpId, hodAllowedTokens, canViewAllSections]);
 
   // Filtered entries for HOD & Admin views
+  const isRestrictedToOwnSection = !canViewAllSections && currentRole !== 'superAdmin';
   const filteredEntries = useMemo(() => {
     return filterAdminLiveAttendance(scopedLiveEntries, {
-      department: perspective === 'hod' && !canViewAllSections ? 'all' : selectedSection,
+      department: isRestrictedToOwnSection ? 'all' : selectedSection,
       shift: selectedShift,
       cadre: selectedCadre,
       searchQuery,
       dateKey: selectedDate,
     });
-  }, [scopedLiveEntries, perspective, canViewAllSections, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
+  }, [scopedLiveEntries, isRestrictedToOwnSection, selectedShift, selectedSection, selectedCadre, searchQuery, selectedDate]);
 
   // Ranked chronological entries ("কে কার আগে ঢুকছে, কে কার পরে ঢুকছে")
   const rankedEntries = useMemo(() => {
@@ -1740,18 +1746,29 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <label className="text-[10px] font-bold text-[#8C7B7C] uppercase tracking-wider block mb-1">
                   {locale === 'bn' ? '১. সেকশন বা ডিপার্টমেন্ট' : '1. Department / Section'}
                 </label>
-                <select
-                  value={selectedSection}
-                  onChange={e => setSelectedSection(e.target.value)}
-                  className="w-full text-xs bg-[#F9F6F0] border border-[#EDE4DC] rounded-xl px-2.5 py-1.5 font-bold text-[#2A1A1B] focus:outline-none focus:border-[#EC1C24]"
-                >
-                  <option value="all">{locale === 'bn' ? '🏢 সকল বিভাগ (সম্পূর্ণ কারখানা)' : 'All Departments (Entire Factory)'}</option>
-                  {CHARU_FACTORY_SECTIONS.map(sec => (
-                    <option key={sec.id} value={sec.id}>
-                      {locale === 'bn' ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
-                    </option>
-                  ))}
-                </select>
+                {isRestrictedToOwnSection ? (
+                  <div className="w-full text-xs bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-1.5 font-bold text-amber-900 flex items-center justify-between">
+                    <span className="truncate">
+                      🔒 {currentUserDeptName || (locale === 'bn' ? 'নিজ সেকশন' : 'Own Section')}
+                    </span>
+                    <span className="text-[9px] bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-800 font-extrabold shrink-0 ml-1">
+                      {locale === 'bn' ? 'শুধু নিজ সেকশন' : 'Own Only'}
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    value={selectedSection}
+                    onChange={e => setSelectedSection(e.target.value)}
+                    className="w-full text-xs bg-[#F9F6F0] border border-[#EDE4DC] rounded-xl px-2.5 py-1.5 font-bold text-[#2A1A1B] focus:outline-none focus:border-[#EC1C24]"
+                  >
+                    <option value="all">{locale === 'bn' ? '🏢 সকল বিভাগ (সম্পূর্ণ কারখানা)' : 'All Departments (Entire Factory)'}</option>
+                    {CHARU_FACTORY_SECTIONS.map(sec => (
+                      <option key={sec.id} value={sec.id}>
+                        {locale === 'bn' ? `${sec.nameEn} (${sec.nameBn})` : sec.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {/* Filter 2: Shift */}
@@ -1790,33 +1807,35 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               </div>
             </div>
 
-            {/* Quick Department Filter Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none pt-1">
-              {[
-                { id: 'all', nameBn: 'সব বিভাগ', nameEn: 'All' },
-                { id: 'casting', nameBn: 'কাস্টিং', nameEn: 'Casting' },
-                { id: 'glazing', nameBn: 'গ্লেজিং', nameEn: 'Glazing' },
-                { id: 'kiln', nameBn: 'কিলন', nameEn: 'Kiln' },
-                { id: 'packing', nameBn: 'বাছাই ও প্যাকিং', nameEn: 'Packing' },
-                { id: 'qa', nameBn: 'কিউএ (QA)', nameEn: 'QA' },
-                { id: 'maintenance', nameBn: 'রক্ষণাবেক্ষণ', nameEn: 'Maintenance' },
-                { id: 'hr', nameBn: 'এইচআর', nameEn: 'HR' },
-                { id: 'accounts', nameBn: 'হিসাব', nameEn: 'Accounts' },
-              ].map(dept => (
-                <button
-                  key={dept.id}
-                  type="button"
-                  onClick={() => setSelectedSection(dept.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                    selectedSection === dept.id
-                      ? 'bg-[#EC1C24] text-white shadow-xs'
-                      : 'bg-[#F9F6F0] text-[#2A1A1B] hover:bg-[#F3ECE6] border border-[#EDE4DC]'
-                  }`}
-                >
-                  {locale === 'bn' ? dept.nameBn : dept.nameEn}
-                </button>
-              ))}
-            </div>
+            {/* Quick Department Filter Pills (Only visible when user has full access across all sections) */}
+            {!isRestrictedToOwnSection && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none pt-1">
+                {[
+                  { id: 'all', nameBn: 'সব বিভাগ', nameEn: 'All' },
+                  { id: 'casting', nameBn: 'কাস্টিং', nameEn: 'Casting' },
+                  { id: 'glazing', nameBn: 'গ্লেজিং', nameEn: 'Glazing' },
+                  { id: 'kiln', nameBn: 'কিলন', nameEn: 'Kiln' },
+                  { id: 'packing', nameBn: 'বাছাই ও প্যাকিং', nameEn: 'Packing' },
+                  { id: 'qa', nameBn: 'কিউএ (QA)', nameEn: 'QA' },
+                  { id: 'maintenance', nameBn: 'রক্ষণাবেক্ষণ', nameEn: 'Maintenance' },
+                  { id: 'hr', nameBn: 'এইচআর', nameEn: 'HR' },
+                  { id: 'accounts', nameBn: 'হিসাব', nameEn: 'Accounts' },
+                ].map(dept => (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    onClick={() => setSelectedSection(dept.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                      selectedSection === dept.id
+                        ? 'bg-[#EC1C24] text-white shadow-xs'
+                        : 'bg-[#F9F6F0] text-[#2A1A1B] hover:bg-[#F3ECE6] border border-[#EDE4DC]'
+                    }`}
+                  >
+                    {locale === 'bn' ? dept.nameBn : dept.nameEn}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* ========================================================
@@ -2287,7 +2306,13 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
             {/* 8 Department Breakdown Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {adminDailySummary.departmentStats.map(dept => {
+              {adminDailySummary.departmentStats
+                .filter(dept => {
+                  if (!isRestrictedToOwnSection) return true;
+                  const hay = [dept.deptId, dept.nameEn, dept.nameBn].map(s => s.toLowerCase());
+                  return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
+                })
+                .map(dept => {
                 const isSelected = selectedSection === dept.deptId;
 
                 return (
