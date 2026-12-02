@@ -48,4 +48,4 @@ npm run electron:dev: লাইভ রিলোড সহ ইলেকট্র�
   
 npm run electron:build: উইন্ডোজের জন্য ইনস্টলেবল ইনস্টলার (.exe / NSIS setup) তৈরি করা।
 
-npm install 
+npm run dev
