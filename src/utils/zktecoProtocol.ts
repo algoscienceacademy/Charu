@@ -308,8 +308,8 @@ export function generateLocalBridgeScript(
     .replace(/\/+$/, '');
   const sbUrl = (supabaseConfig?.url || 'https://xalokzyyktudlcruiqmi.supabase.co').replace(/\/+$/, '');
   const sbAnon = supabaseConfig?.anonKey || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
-  const upstreamUrl = (supabaseConfig?.upstreamZkUrl || `http://${config.currentCloudServerAddress || '192.168.1.201'}`).replace(/\/+$/, '');
   const listenPort = config.currentCloudServerPort || 8580;
+  const upstreamUrl = (supabaseConfig?.upstreamZkUrl || `http://${config.currentCloudServerAddress || '192.168.1.201'}:${listenPort}`).replace(/\/+$/, '');
 
   return `#!/usr/bin/env node
 /**
@@ -549,6 +549,10 @@ const server = http.createServer(async (req, res) => {
   // 1. ZKTeco ADMS Handshake
   if (req.method === 'GET' && urlObj.pathname === '/iclock/cdata') {
     console.log(\`[HEARTBEAT] ZKTeco SN=\${sn} from \${req.socket.remoteAddress}\`);
+    sbFetch(\`zkteco_devices?serial_number=eq.\${encodeURIComponent(sn)}\`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+    }).catch(() => {});
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end(upstreamReply?.text || [
       \`GET OPTION FROM: \${sn}\`,
@@ -571,6 +575,10 @@ const server = http.createServer(async (req, res) => {
     try {
       if (table === 'ATTLOG' && rawBody.trim()) {
         const result = await syncRawAttlogToSupabase(rawBody, sn);
+        sbFetch(\`zkteco_devices?serial_number=eq.\${encodeURIComponent(sn)}\`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+        }).catch(() => {});
         console.log(\`[SUPABASE SYNCED] SN=\${sn} -> Saved \${result.addedCount} punch(es)\`);
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(upstreamReply?.text || \`OK: \${result.parsedCount || 1}\`);

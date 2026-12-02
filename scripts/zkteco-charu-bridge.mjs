@@ -4,8 +4,8 @@
  * =========================================================================
  * Pre-configured for your Factory Setup:
  *   - Machine Ethernet IP   : 192.168.3.205 (Subnet 255.255.255.0, Gateway 192.168.3.1)
- *   - Built-in ZKTeco Host  : http://192.168.1.201 (Keeps Emp ID/Name upload & 3-machine finger sync alive!)
- *   - Local ADMS Listen     : Port 443 (HTTP, zero TLS issues)
+ *   - Built-in ZKTeco Host  : http://192.168.1.201:8580 (Keeps Emp ID/Name upload & 3-machine finger sync alive!)
+ *   - Local ADMS Listen     : Port 8580 (HTTP, zero TLS issues)
  *   - Direct Cloud Sync     : Supabase (https://xalokzyyktudlcruiqmi.supabase.co)
  *   - Legacy Relay Fallback : https://charuhr.vercel.app/api/zkteco/ingest
  *
@@ -14,8 +14,8 @@
  *   2. Double-click "start-charu-bridge.bat" OR run in terminal:
  *        node zkteco-charu-bridge.mjs
  *   3. Optional environment variables (in .env or PowerShell):
- *        LOCAL_ADMS_PORT=443
- *        UPSTREAM_ZK_URL=http://192.168.1.201   (set to "" to disable forwarding to ZKTeco software)
+ *        LOCAL_ADMS_PORT=8580
+ *        UPSTREAM_ZK_URL=http://192.168.1.201:8580   (set to "" to disable forwarding to ZKTeco software)
  *        ZKTECO_BRIDGE_SECRET=            (optional secret token if you enabled one)
  */
 
@@ -36,10 +36,10 @@ try {
   }
 } catch {}
 
-const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 443);
+const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 8580);
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
-const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.1.201').replace(/\/+$/, '');
+const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.1.201:8580').replace(/\/+$/, '');
 const CLOUD_URL = (process.env.CHARU_CLOUD_URL || 'https://charuhr.vercel.app').replace(/\/+$/, '');
 const BRIDGE_SECRET = process.env.ZKTECO_BRIDGE_SECRET || '';
 
@@ -236,6 +236,10 @@ const server = http.createServer(async (req, res) => {
   // 1. ZKTeco ADMS Handshake
   if (req.method === 'GET' && urlObj.pathname === '/iclock/cdata') {
     console.log(`[HEARTBEAT] ZKTeco SN=${sn} from ${req.socket.remoteAddress}`);
+    sbFetch(`zkteco_devices?serial_number=eq.${encodeURIComponent(sn)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+    }).catch(() => {});
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end(upstreamReply?.text || [
       `GET OPTION FROM: ${sn}`,
@@ -258,6 +262,10 @@ const server = http.createServer(async (req, res) => {
     try {
       if (table === 'ATTLOG' && rawBody.trim()) {
         const result = await syncRawAttlogToSupabase(rawBody, sn);
+        sbFetch(`zkteco_devices?serial_number=eq.${encodeURIComponent(sn)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+        }).catch(() => {});
         console.log(`[SUPABASE SYNCED] SN=${sn} -> Saved ${result.addedCount} punch(es)`);
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(upstreamReply?.text || `OK: ${result.parsedCount || 1}`);

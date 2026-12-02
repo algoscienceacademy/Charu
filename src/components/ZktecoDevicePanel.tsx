@@ -234,13 +234,14 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     const sbUrl = (eApi?.getEnv?.('VITE_SUPABASE_URL') || eApi?.getEnv?.('SUPABASE_URL') || (import.meta as any).env?.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co');
     const sbKey = (eApi?.getEnv?.('VITE_SUPABASE_ANON_KEY') || eApi?.getEnv?.('SUPABASE_ANON_KEY') || (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT');
     const upstreamIp = formConfig.currentCloudServerAddress || '192.168.1.201';
+    const upstreamPort = formConfig.currentCloudServerPort || 8580;
     const scriptContent = generateLocalBridgeScript(
       statusData?.cloudConnection?.baseUrl || 'https://charuhr.vercel.app',
       formConfig,
       {
         url: sbUrl,
         anonKey: sbKey,
-        upstreamZkUrl: `http://${upstreamIp}`,
+        upstreamZkUrl: `http://${upstreamIp}:${upstreamPort}`,
       }
     );
     triggerTextDownload('zkteco-charu-bridge.mjs', scriptContent, 'application/javascript;charset=utf-8');
