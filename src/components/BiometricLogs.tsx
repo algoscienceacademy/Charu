@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
+import { handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   Fingerprint,
   ScanFace,
@@ -107,7 +108,7 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
           deptId: emp?.employment?.deptId || r.dept_id || 'general',
           deptNameEn: emp?.employment?.deptName || r.dept_id || 'General Operations',
           deptNameBn: emp?.employment?.deptName || r.dept_id || 'সাধারণ কারখানা শাখা',
-          avatarUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100',
+          avatarUrl: resolveEmployeeAvatar(emp?.photoUrl),
           deviceId: deviceSn,
           deviceNameEn,
           deviceNameBn,
@@ -684,7 +685,8 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2.5">
                           <img
-                            src={log.avatarUrl}
+                            src={resolveEmployeeAvatar(log.avatarUrl)}
+                            onError={handleAvatarError}
                             alt={log.empNameEn}
                             className="w-8 h-8 rounded-full object-cover border border-[#EDE4DC] shrink-0"
                           />
@@ -956,7 +958,8 @@ export const BiometricLogs: React.FC<BiometricLogsProps> = ({
             <div className="p-6 space-y-4 text-xs">
               <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#FBF6F2] border border-[#EDE4DC]">
                 <img
-                  src={selectedLogForDetail.avatarUrl}
+                  src={resolveEmployeeAvatar(selectedLogForDetail.avatarUrl)}
+                  onError={handleAvatarError}
                   alt={selectedLogForDetail.empNameEn}
                   className="w-12 h-12 rounded-full object-cover border border-[#EDE4DC]"
                 />

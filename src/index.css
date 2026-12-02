@@ -50,21 +50,27 @@ html[lang="bn"] body,
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
   background: rgba(140, 123, 124, 0.3);
   border-radius: 9999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(236, 28, 36, 0.5);
 }
 
 @keyframes pulseGlow {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow: 0 0 0 0 rgba(236, 28, 36, 0.4);
   }
+
   50% {
     box-shadow: 0 0 20px 4px rgba(236, 28, 36, 0.25);
   }
@@ -75,9 +81,12 @@ html[lang="bn"] body,
 }
 
 @keyframes logoFloat {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: translateY(0) scale(1);
   }
+
   50% {
     transform: translateY(-6px) scale(1.03);
   }
@@ -87,16 +96,69 @@ html[lang="bn"] body,
   animation: logoFloat 2.4s infinite ease-in-out;
 }
 
-/* Sequential Snake Letter Reveal Animation for CAHR Logo */
+@keyframes logoRevealSnake {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+    transform: translateY(14px) scale(0.95);
+    filter: drop-shadow(0 0 0 rgba(236, 28, 36, 0));
+  }
+
+  55% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+    transform: translateY(-3px) scale(1.03);
+    filter: drop-shadow(0 6px 24px rgba(236, 28, 36, 0.35));
+  }
+
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+    transform: translateY(0) scale(1);
+    filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.5));
+  }
+}
+
+.animate-logo-reveal {
+  animation: logoRevealSnake 1.05s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes logoSheenSweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+
+  25% {
+    opacity: 0.45;
+  }
+
+  75% {
+    opacity: 0.35;
+  }
+
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.animate-logo-sheen {
+  animation: logoSheenSweep 1.6s ease-in-out 0.65s infinite;
+}
+
+/* Sequential Snake Letter Reveal Animation for Charu Logo */
 @keyframes letterSnakeGlide {
   0% {
     opacity: 0;
     transform: translateY(14px) scale(0.96);
   }
+
   60% {
     opacity: 0.85;
     transform: translateY(-2px) scale(1.02);
   }
+
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -112,6 +174,7 @@ html[lang="bn"] body,
     opacity: 0;
     transform: translate(-20px, 15px) scale(0.85);
   }
+
   100% {
     opacity: 1;
     transform: translate(0, 0) scale(1);
@@ -127,9 +190,11 @@ html[lang="bn"] body,
   0% {
     transform: translateX(-40px);
   }
+
   50% {
     transform: translateX(40px);
   }
+
   100% {
     transform: translateX(-40px);
   }
@@ -143,9 +208,11 @@ html[lang="bn"] body,
   0% {
     transform: translateX(30px);
   }
+
   50% {
     transform: translateX(-30px);
   }
+
   100% {
     transform: translateX(30px);
   }
@@ -156,9 +223,12 @@ html[lang="bn"] body,
 }
 
 @keyframes swayPaddyStalks {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: rotate(0deg);
   }
+
   50% {
     transform: rotate(3.5deg);
   }
@@ -170,10 +240,13 @@ html[lang="bn"] body,
 }
 
 @keyframes fireflyTwinkle {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 0.2;
     transform: translateY(0) scale(0.8);
   }
+
   50% {
     opacity: 1;
     transform: translateY(-4px) scale(1.2);
@@ -188,9 +261,11 @@ html[lang="bn"] body,
   0% {
     transform: translate(-30px, 5px);
   }
+
   50% {
     transform: translate(30px, -5px);
   }
+
   100% {
     transform: translate(-30px, 5px);
   }
@@ -199,4 +274,3 @@ html[lang="bn"] body,
 .animate-bird-glide {
   animation: birdFlapAcross 14s ease-in-out infinite;
 }
-

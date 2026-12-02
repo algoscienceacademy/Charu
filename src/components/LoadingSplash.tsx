@@ -35,7 +35,7 @@ export const LoadingSplash: React.FC<LoadingSplashProps> = ({
 }) => {
   const [animationKey, setAnimationKey] = useState<number>(0);
   const [step, setStep] = useState<number>(0);
-  const [iconMode, setIconMode] = useState<'pure-white' | 'brand-accent'>('pure-white');
+  const [iconMode, setIconMode] = useState<'pure-white' | 'brand-accent'>('brand-accent');
 
   // Re-trigger letter snake animation whenever splash opens
   useEffect(() => {

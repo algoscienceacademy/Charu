@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { DEFAULT_AVATAR_URL, handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   Clock,
   Calendar,
@@ -307,7 +308,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           deviceCode: log.empId,
           nameEn: log.empName || `Employee #${log.empId}`,
           nameBn: log.empName || `কর্মী #${log.empId}`,
-          photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+          photoUrl: DEFAULT_AVATAR_URL,
           gender: 'male',
           dob: '1995-01-01',
           phone: '',
@@ -1399,7 +1400,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       <td className="p-3 sticky left-0 bg-white z-10 border-r border-[#EDE4DC] font-semibold">
                         <div className="flex items-center gap-2">
                           <img
-                            src={emp.photoUrl}
+                            src={resolveEmployeeAvatar(emp.photoUrl)}
+                            onError={handleAvatarError}
                             alt={emp.nameEn}
                             className="w-7 h-7 rounded-full object-cover border border-[#EDE4DC]"
                           />

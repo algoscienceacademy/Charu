@@ -107,6 +107,7 @@ import { HeroHeader } from './components/HeroHeader';
 import { MyCharuPage } from './components/MyCharuPage';
 import { RolePermissionControl } from './components/RolePermissionControl';
 import { CharuLogo } from './components/CharuLogo';
+import { DEFAULT_AVATAR_URL, handleAvatarError, isDemoAvatarUrl, resolveEmployeeAvatar } from './utils/avatar';
 import { LoadingSplash, SplashBgTheme } from './components/LoadingSplash';
 import { LiveAttendanceMonitor } from './components/LiveAttendanceMonitor';
 import {
@@ -127,7 +128,7 @@ const FALLBACK_SESSION: UserSession = {
   deptIds: ['casting'],
   deptNameEn: 'Casting & Moulding',
   deptNameBn: 'কাস্টিং ও মোল্ডিং',
-  avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+  avatarUrl: DEFAULT_AVATAR_URL,
   locale: 'bn',
   active: true,
 };
@@ -425,7 +426,7 @@ export default function App() {
     const matched = employees.find(e => e.empId === currentUser.empId);
     if (
       matched?.photoUrl &&
-      !matched.photoUrl.includes('1507003211169') &&
+      !isDemoAvatarUrl(matched.photoUrl) &&
       matched.photoUrl !== currentUser.avatarUrl
     ) {
       setCurrentUser(prev => ({ ...prev, avatarUrl: matched.photoUrl }));
@@ -698,7 +699,7 @@ export default function App() {
       empId: reqData.empId || currentUser.empId,
       empName: reqData.empName || currentUser.nameEn,
       deptId: reqData.deptId || 'casting',
-      photoUrl: reqData.photoUrl || currentUser.avatarUrl,
+      photoUrl: resolveEmployeeAvatar(reqData.photoUrl || currentUser.avatarUrl),
       leaveTypeId: reqData.leaveTypeId || 'CL',
       leaveTypeCode: reqData.leaveTypeCode || 'CL',
       fromDate: reqData.fromDate || '2026-11-02',
@@ -1437,7 +1438,8 @@ export default function App() {
             <div className="p-4 border-t border-[#2B2B2B] bg-[#0A0A0A] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={currentUser.avatarUrl}
+                  src={resolveEmployeeAvatar(currentUser.avatarUrl)}
+                  onError={handleAvatarError}
                   alt={currentUser.nameEn}
                   className="w-8 h-8 rounded-full object-cover border border-[#444]"
                 />
@@ -2175,7 +2177,8 @@ export default function App() {
                         <div className="flex items-center justify-between border-b border-white/15 pb-3 mb-3 relative z-10">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <img
-                              src={currentUser.avatarUrl}
+                              src={resolveEmployeeAvatar(currentUser.avatarUrl)}
+                  onError={handleAvatarError}
                               alt={currentUser.nameEn}
                               className="w-10 h-10 rounded-xl object-cover border border-white/60 shrink-0"
                             />

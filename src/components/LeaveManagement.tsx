@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
+import { handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   Calendar,
   CheckCircle,
@@ -901,7 +902,8 @@ export const LeaveManagement: React.FC<LeaveManagementProps> = ({
                 >
                   <div className="flex items-start gap-3">
                     <img
-                      src={req.photoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150'}
+                      src={resolveEmployeeAvatar(req.photoUrl)}
+                      onError={handleAvatarError}
                       alt={req.empName}
                       className="w-10 h-10 rounded-full object-cover border border-[#EDE4DC]"
                     />

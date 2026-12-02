@@ -14,6 +14,7 @@
  */
 
 import React, { useMemo, useRef, useState } from 'react';
+import { DEFAULT_AVATAR_URL } from '../utils/avatar';
 import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet,
@@ -360,7 +361,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         deviceCode: r.deviceCode,
         nameEn: r.nameEn,
         nameBn: r.nameEn,
-        photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        photoUrl: DEFAULT_AVATAR_URL,
         gender: 'male',
         dob: r.dob || '1995-01-01',
         phone: r.phone,

@@ -283,7 +283,7 @@ export default async function handler(req: any, res: any) {
       dept_id: String(deptId),
       dept_name_en: String(deptNameEn),
       dept_name_bn: String(deptNameBn),
-      avatar_url: String(avatarUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'),
+      avatar_url: String(avatarUrl || './assets/charu-default-avatar.png'),
     };
 
     const created = await pgPool.query(

@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { DEFAULT_AVATAR_URL } from '../utils/avatar';
 import {
   User,
   Phone,
@@ -349,7 +350,7 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
       deviceCode: cleanDeviceCode,
       nameBn: nameBn.trim(),
       nameEn: nameEn.trim() || nameBn.trim(),
-      photoUrl: photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+      photoUrl: photoUrl || DEFAULT_AVATAR_URL,
       gender: 'male',
       dob,
       phone: phone.trim(),
@@ -581,7 +582,7 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
             {/* Left Logo: CHARU STYLISH LIVING */}
             <div className="flex flex-col items-start">
               <img
-                src="/assets/charu_cv_logo.png"
+                src="./assets/charu_cv_logo.png"
                 alt="Charu Stylish Living"
                 className="h-12 sm:h-14 object-contain"
                 onError={e => {
@@ -607,7 +608,7 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
             {/* Right Logo: COTTO */}
             <div className="flex flex-col items-end">
               <img
-                src="/assets/cotto_cv_logo.png"
+                src="./assets/cotto_cv_logo.png"
                 alt="COTTO"
                 className="h-12 sm:h-14 object-contain"
                 onError={e => {
@@ -1598,11 +1599,11 @@ export const CharuCvOnboardingForm: React.FC<CharuCvOnboardingFormProps> = ({
             {/* The Actual Printed Document */}
             <div className="space-y-4 text-[13px] leading-relaxed text-slate-900">
               <div className="flex items-start justify-between pb-4 border-b-2 border-slate-900">
-                <img src="/assets/charu_cv_logo.png" alt="Charu" className="h-12 object-contain" />
+                <img src="./assets/charu_cv_logo.png" alt="Charu" className="h-12 object-contain" />
                 <div className="text-center pt-2">
                   <h1 className="text-2xl font-black underline underline-offset-8">জীবন বৃত্তান্ত</h1>
                 </div>
-                <img src="/assets/cotto_cv_logo.png" alt="COTTO" className="h-12 object-contain" />
+                <img src="./assets/cotto_cv_logo.png" alt="COTTO" className="h-12 object-contain" />
               </div>
 
               {/* Photo Box */}

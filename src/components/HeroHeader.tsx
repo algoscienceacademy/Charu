@@ -18,6 +18,7 @@ import { Bell, Sparkles } from 'lucide-react';
 import { Locale, Role, UserSession } from '../types';
 import { toBanglaDigits } from '../data/translations';
 import { CharuLogo } from './CharuLogo';
+import { DEFAULT_AVATAR_URL, handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 
 export type HeroRoleTheme = 'employee' | 'hod' | 'admin';
 
@@ -199,11 +200,10 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
               setActiveThemeOverride('employee');
               onSwitchRole('employee');
             }}
-            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${
-              activeTheme === 'employee'
-                ? 'bg-[#10B981] text-black shadow-sm font-black'
-                : 'text-white/75 hover:text-white'
-            }`}
+            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${activeTheme === 'employee'
+              ? 'bg-[#10B981] text-black shadow-sm font-black'
+              : 'text-white/75 hover:text-white'
+              }`}
             title="কর্মী ভিউ (Dark Midnight)"
           >
             <span>👤</span>
@@ -216,11 +216,10 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
               setActiveThemeOverride('hod');
               onSwitchRole('hod');
             }}
-            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${
-              activeTheme === 'hod'
-                ? 'bg-[#EC1C24] text-white shadow-sm font-black'
-                : 'text-white/75 hover:text-white'
-            }`}
+            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${activeTheme === 'hod'
+              ? 'bg-[#EC1C24] text-white shadow-sm font-black'
+              : 'text-white/75 hover:text-white'
+              }`}
             title="এইচওডি ভিউ (Red Sunset)"
           >
             <span>👔</span>
@@ -233,11 +232,10 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
               setActiveThemeOverride('admin');
               onSwitchRole('superAdmin');
             }}
-            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${
-              activeTheme === 'admin'
-                ? 'bg-[#F59E0B] text-black shadow-sm font-black'
-                : 'text-white/75 hover:text-white'
-            }`}
+            className={`px-2.5 py-0.5 rounded-full transition-all flex items-center gap-1 ${activeTheme === 'admin'
+              ? 'bg-[#F59E0B] text-black shadow-sm font-black'
+              : 'text-white/75 hover:text-white'
+              }`}
             title="অ্যাডমিন ভিউ (Emerald Teal)"
           >
             <span>🛡️</span>
@@ -342,14 +340,14 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
           {/* Avatar with crisp ring */}
           <div className="relative shrink-0">
             <img
-              src={user.avatarUrl}
+              src={resolveEmployeeAvatar(user.avatarUrl)}
+              onError={handleAvatarError}
               alt={user.nameEn}
               className="w-12 h-12 sm:w-13 sm:h-13 rounded-full object-cover border-2 border-white shadow-xl"
             />
             <span
-              className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-black ${
-                activeTheme === 'employee' ? 'bg-[#10B981]' : 'bg-[#10B981]'
-              }`}
+              className={`absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full border-2 border-black ${activeTheme === 'employee' ? 'bg-[#10B981]' : 'bg-[#10B981]'
+                }`}
             />
           </div>
 
@@ -374,9 +372,8 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
             >
               {/* Organization icon badge */}
               <span
-                className={`w-6 h-6 rounded-full bg-gradient-to-br ${themeStyles.pillAccent} text-white flex items-center justify-center text-xs font-black shadow-sm transition-transform duration-300 ${
-                  revealedBalance ? 'scale-105' : ''
-                }`}
+                className={`w-6 h-6 rounded-full bg-gradient-to-br ${themeStyles.pillAccent} text-white flex items-center justify-center text-xs font-black shadow-sm transition-transform duration-300 ${revealedBalance ? 'scale-105' : ''
+                  }`}
               >
                 {locale === 'bn' ? '৳' : '★'}
               </span>
@@ -425,10 +422,10 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
           <div className="relative">
             <button
               onClick={() => setShowRoleMenu(!showRoleMenu)}
-              className="w-9 h-9 rounded-full bg-[#000000] border border-white/40 hover:scale-105 flex items-center justify-center shadow-md transition active:scale-95 overflow-hidden px-1"
+              className="w-9 h-9 rounded-full bg-[#000000] border border-white/40 hover:scale-105 flex items-center justify-center shadow-md transition active:scale-95 overflow-hidden"
               title="Role & Menu"
             >
-              <CharuLogo variant="on-black" size="xs" />
+              <img src={DEFAULT_AVATAR_URL} alt="CHARU" className="w-full h-full object-contain scale-125" />
             </button>
 
             {/* Role Switch Dropdown */}
@@ -452,11 +449,10 @@ export const HeroHeader: React.FC<HeroHeaderProps> = ({
                       onSwitchRole(item.r as Role);
                       setShowRoleMenu(false);
                     }}
-                    className={`w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between ${
-                      currentRole === item.r
-                        ? 'bg-[#FDE8E9] text-[#EC1C24] font-bold'
-                        : 'hover:bg-gray-100 text-[#2A1A1B]'
-                    }`}
+                    className={`w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between ${currentRole === item.r
+                      ? 'bg-[#FDE8E9] text-[#EC1C24] font-bold'
+                      : 'hover:bg-gray-100 text-[#2A1A1B]'
+                      }`}
                   >
                     <span>{item.label}</span>
                     {currentRole === item.r && <span className="w-1.5 h-1.5 rounded-full bg-[#EC1C24]" />}

@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   X,
   Search,
@@ -473,7 +474,8 @@ export const AttendanceDrilldownModal: React.FC<AttendanceDrilldownModalProps> =
                     <div className="flex items-center gap-3">
                       <div className="relative">
                         <img
-                          src={entry.photoUrl}
+                          src={resolveEmployeeAvatar(entry.photoUrl)}
+                          onError={handleAvatarError}
                           alt={entry.nameEn}
                           className="w-11 h-11 rounded-xl object-cover border border-[#EDE4DC]"
                         />

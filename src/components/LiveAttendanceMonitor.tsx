@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { DEFAULT_AVATAR_URL, handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   Clock,
   Users,
@@ -280,7 +281,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         deviceCode: emp?.deviceCode || resolvedEmpId,
         nameEn: emp?.nameEn || base.empName,
         nameBn: emp?.nameBn || base.empName,
-        photoUrl: emp?.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        photoUrl: resolveEmployeeAvatar(emp?.photoUrl),
         deptId: base.deptId,
         deptNameEn: emp?.employment?.deptName || base.deptId,
         deptNameBn: emp?.employment?.deptName || base.deptId,
@@ -301,12 +302,12 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
           status === 'leave'
             ? 'leave'
             : status === 'absent'
-            ? 'absent'
-            : status === 'weeklyOff'
-            ? 'weeklyOff'
-            : isLate || status === 'late'
-            ? 'late'
-            : 'present',
+              ? 'absent'
+              : status === 'weeklyOff'
+                ? 'weeklyOff'
+                : isLate || status === 'late'
+                  ? 'late'
+                  : 'present',
         isLate,
         lateMinutes,
         terminal: inTerminal,
@@ -338,7 +339,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
           deviceCode: emp.deviceCode || emp.empId,
           nameEn: emp.nameEn,
           nameBn: emp.nameBn,
-          photoUrl: emp.photoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+          photoUrl: resolveEmployeeAvatar(emp.photoUrl),
           deptId: emp.employment.deptId || 'casting',
           deptNameEn: emp.employment.deptName || 'Casting',
           deptNameBn: emp.employment.deptName || 'কাস্টিং',
@@ -493,8 +494,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
       liveRadarMode === 'in'
         ? sortChronologicalArrivals(base)
         : [...base]
-            .sort((a, b) => (b.outAt || '').localeCompare(a.outAt || ''))
-            .map((e, idx) => ({ ...e, rank: idx + 1 }));
+          .sort((a, b) => (b.outAt || '').localeCompare(a.outAt || ''))
+          .map((e, idx) => ({ ...e, rank: idx + 1 }));
 
     let filtered = sorted;
 
@@ -552,8 +553,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         ? `${toBanglaDigits(hrs)} ঘণ্টা ${toBanglaDigits(mins)} মি.`
         : `${toBanglaDigits(mins)} মি.`
       : hrs > 0
-      ? `${hrs}h ${mins}m`
-      : `${mins}m`;
+        ? `${hrs}h ${mins}m`
+        : `${mins}m`;
     if (diffMin === 0) return isBn ? 'ঠিক সময়ে' : 'Exact Time';
     if (diffMin > 0) return isBn ? `${timeStr} ${positiveLabelBn}` : `${timeStr} ${positiveLabelEn}`;
     return isBn ? `${timeStr} ${negativeLabelBn}` : `${timeStr} ${negativeLabelEn}`;
@@ -612,7 +613,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
         deviceCode: currentEmpId || 'N/A',
         nameEn: 'No Punch Yet Today',
         nameBn: 'আজ এখনো কোনো পাঞ্চ রেকর্ড হয়নি',
-        photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+        photoUrl: DEFAULT_AVATAR_URL,
         deptId: 'casting',
         deptNameEn: 'Charu Ceramic',
         deptNameBn: 'চারু সিরামিক',
@@ -749,7 +750,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3 mb-3">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={myRecord.photoUrl}
+                  src={resolveEmployeeAvatar(myRecord.photoUrl)}
+                  onError={handleAvatarError}
                   alt={myRecord.nameEn}
                   className="w-10 h-10 rounded-xl object-cover border border-white/20"
                 />
@@ -770,19 +772,18 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   {locale === 'bn' ? myRecord.shiftNameBn : myRecord.shiftNameEn} ({myRecord.shiftSchedule})
                 </span>
                 <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
-                    myRecord.isLate
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${myRecord.isLate
                       ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
                       : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                  }`}
+                    }`}
                 >
                   {myRecord.isLate
                     ? locale === 'bn'
                       ? `দেরি (${toBanglaDigits(myRecord.lateMinutes)} মিনিট)`
                       : `Late (${myRecord.lateMinutes}m)`
                     : locale === 'bn'
-                    ? 'অন-টাইম উপস্থিতি'
-                    : 'On-Time'}
+                      ? 'অন-টাইম উপস্থিতি'
+                      : 'On-Time'}
                 </span>
               </div>
             </div>
@@ -815,8 +816,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       ? `${toBanglaDigits(myRecord.outAt)}`
                       : myRecord.outAt
                     : locale === 'bn'
-                    ? 'চলমান...'
-                    : 'Working...'}
+                      ? 'চলমান...'
+                      : 'Working...'}
                 </div>
                 <div className="text-[9px] text-white/50 truncate mt-0.5">
                   {locale === 'bn' ? 'ডিউটি চলমান অবস্থায়' : 'Shift Active'}
@@ -873,23 +874,21 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 {EMPLOYEE_UPCOMING_SCHEDULE.map((item, idx) => (
                   <div
                     key={idx}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border transition ${
-                      item.isOff
+                    className={`flex items-center justify-between p-2.5 rounded-xl border transition ${item.isOff
                         ? 'bg-amber-50/60 border-amber-200 text-amber-900'
                         : idx === 0
-                        ? 'bg-[#FDF2F2] border-[#EC1C24]/30'
-                        : 'bg-white border-[#EDE4DC]'
-                    }`}
+                          ? 'bg-[#FDF2F2] border-[#EC1C24]/30'
+                          : 'bg-white border-[#EDE4DC]'
+                      }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <div
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs ${
-                          item.isOff
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs ${item.isOff
                             ? 'bg-amber-500 text-white'
                             : idx === 0
-                            ? 'bg-[#EC1C24] text-white'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
+                              ? 'bg-[#EC1C24] text-white'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
                       >
                         {idx + 1}
                       </div>
@@ -905,11 +904,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
                     <div className="text-right">
                       <span
-                        className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md ${
-                          item.isOff
+                        className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md ${item.isOff
                             ? 'bg-amber-100 text-amber-800'
                             : 'bg-slate-100 text-slate-800'
-                        }`}
+                          }`}
                       >
                         {item.timeRange}
                       </span>
@@ -1064,11 +1062,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <button
                   key={s.id}
                   onClick={() => setSelectedShift(s.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${
-                    selectedShift === s.id
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${selectedShift === s.id
                       ? 'bg-[#EC1C24] text-white shadow-sm'
                       : 'bg-[#F9F6F0] text-[#2A1A1B] hover:bg-[#F3ECE6] border border-[#EDE4DC]'
-                  }`}
+                    }`}
                 >
                   {locale === 'bn' ? s.labelBn : s.labelEn}
                 </button>
@@ -1248,28 +1245,26 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 return (
                   <div
                     key={entry.id}
-                    className={`flex items-center justify-between p-2.5 sm:p-3 rounded-xl border transition ${
-                      isFirst
+                    className={`flex items-center justify-between p-2.5 sm:p-3 rounded-xl border transition ${isFirst
                         ? 'bg-amber-50/70 border-amber-300 shadow-xs'
                         : isArrived
-                        ? 'bg-white border-[#EDE4DC] hover:border-[#EC1C24]/30'
-                        : 'bg-slate-50/60 border-slate-200 opacity-70'
-                    }`}
+                          ? 'bg-white border-[#EDE4DC] hover:border-[#EC1C24]/30'
+                          : 'bg-slate-50/60 border-slate-200 opacity-70'
+                      }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {/* Rank Badge */}
                       <div
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                          isFirst
+                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${isFirst
                             ? 'bg-gradient-to-tr from-amber-500 to-yellow-400 text-slate-900 shadow-sm'
                             : isSecond
-                            ? 'bg-slate-300 text-slate-800'
-                            : isThird
-                            ? 'bg-amber-700 text-white'
-                            : isArrived
-                            ? 'bg-slate-100 text-slate-700'
-                            : 'bg-slate-200 text-slate-400'
-                        }`}
+                              ? 'bg-slate-300 text-slate-800'
+                              : isThird
+                                ? 'bg-amber-700 text-white'
+                                : isArrived
+                                  ? 'bg-slate-100 text-slate-700'
+                                  : 'bg-slate-200 text-slate-400'
+                          }`}
                       >
                         {isArrived ? (
                           isFirst ? '🥇' : isSecond ? '🥈' : isThird ? '🥉' : `#${entry.rank}`
@@ -1280,7 +1275,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
                       {/* Photo & Identity */}
                       <img
-                        src={entry.photoUrl}
+                        src={resolveEmployeeAvatar(entry.photoUrl)}
+                        onError={handleAvatarError}
                         alt={entry.nameEn}
                         className="w-8 h-8 rounded-lg object-cover border border-[#EDE4DC] shrink-0"
                       />
@@ -1333,8 +1329,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                               ? 'ছুটিতে'
                               : 'Leave'
                             : locale === 'bn'
-                            ? 'অনুপস্থিত'
-                            : 'Absent'}
+                              ? 'অনুপস্থিত'
+                              : 'Absent'}
                         </span>
                       )}
                     </div>
@@ -1356,7 +1352,7 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
          ======================================================== */}
       {perspective === 'admin' && (
         <div className="space-y-4 animate-in fade-in duration-200">
-          
+
           {/* ========================================================
               SECTION 1: লাইভ লোকেশন — রিয়েলটাইম প্রবেশ ও বায়োমেট্রিক গেট ট্র্যাকার
               (Live Location: chronological arrival stream with photo, section, ID, gate, auto-scroll)
@@ -1396,18 +1392,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   <button
                     type="button"
                     onClick={() => setLiveRadarMode('in')}
-                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                      liveRadarMode === 'in' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
-                    }`}
+                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${liveRadarMode === 'in' ? 'bg-emerald-500 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+                      }`}
                   >
                     {locale === 'bn' ? 'ইন টাইম (IN Live)' : 'IN Time Live'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setLiveRadarMode('out')}
-                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${
-                      liveRadarMode === 'out' ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
-                    }`}
+                    className={`px-3 py-1 rounded-lg transition cursor-pointer ${liveRadarMode === 'out' ? 'bg-amber-400 text-slate-950 shadow-xs' : 'text-slate-300 hover:text-white'
+                      }`}
                   >
                     {locale === 'bn' ? 'আউট টাইম (OUT Live)' : 'OUT Time Live'}
                   </button>
@@ -1416,11 +1410,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAutoScrollActive(!isAutoScrollActive)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${
-                    isAutoScrollActive
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${isAutoScrollActive
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
                       : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
-                  }`}
+                    }`}
                 >
                   {isAutoScrollActive ? (
                     <>
@@ -1474,16 +1467,14 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       key={term.id}
                       type="button"
                       onClick={() => setSelectedTerminalFilter(term.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
-                        selectedTerminalFilter === term.id
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${selectedTerminalFilter === term.id
                           ? 'bg-[#EC1C24] text-white shadow-xs'
                           : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/80'
-                      }`}
+                        }`}
                     >
                       <span>{locale === 'bn' ? term.labelBn : term.labelEn}</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
-                        selectedTerminalFilter === term.id ? 'bg-white/20 text-white' : 'bg-slate-700 text-slate-300'
-                      }`}>
+                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${selectedTerminalFilter === term.id ? 'bg-white/20 text-white' : 'bg-slate-700 text-slate-300'
+                        }`}>
                         {locale === 'bn' ? toBanglaDigits(term.count) : term.count}
                       </span>
                     </button>
@@ -1547,11 +1538,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                               setTimeRangeTo(preset.to);
                             }
                           }}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition whitespace-nowrap cursor-pointer ${
-                            isActive
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition whitespace-nowrap cursor-pointer ${isActive
                               ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
                               : 'bg-slate-800/70 text-slate-300 hover:bg-slate-700 border border-slate-700/60'
-                          }`}
+                            }`}
                           title={locale === 'bn' ? preset.tipBn : preset.tipEn}
                         >
                           {preset.label}
@@ -1592,29 +1582,27 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       return (
                         <div
                           key={entry.id}
-                          className={`flex items-center justify-between p-2.5 sm:p-3 rounded-2xl border transition-all ${
-                            isFirst
+                          className={`flex items-center justify-between p-2.5 sm:p-3 rounded-2xl border transition-all ${isFirst
                               ? 'bg-gradient-to-r from-amber-500/15 via-slate-800/80 to-slate-800/60 border-amber-500/40 shadow-xs'
                               : isSecond
-                              ? 'bg-gradient-to-r from-slate-700/20 via-slate-800/80 to-slate-800/60 border-slate-600/40'
-                              : isThird
-                              ? 'bg-gradient-to-r from-amber-700/15 via-slate-800/80 to-slate-800/60 border-amber-600/30'
-                              : 'bg-slate-900/80 hover:bg-slate-850 border-slate-800/90'
-                          }`}
+                                ? 'bg-gradient-to-r from-slate-700/20 via-slate-800/80 to-slate-800/60 border-slate-600/40'
+                                : isThird
+                                  ? 'bg-gradient-to-r from-amber-700/15 via-slate-800/80 to-slate-800/60 border-amber-600/30'
+                                  : 'bg-slate-900/80 hover:bg-slate-850 border-slate-800/90'
+                            }`}
                         >
                           {/* Left: Rank + Photo + Info */}
                           <div className="flex items-center gap-2.5 min-w-0">
                             {/* Arrival Rank Badge */}
                             <div
-                              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-xs ${
-                                isFirst
+                              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-xs ${isFirst
                                   ? 'bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 font-black'
                                   : isSecond
-                                  ? 'bg-slate-300 text-slate-950 font-black'
-                                  : isThird
-                                  ? 'bg-amber-600 text-white font-black'
-                                  : 'bg-slate-800 border border-slate-700 text-slate-300'
-                              }`}
+                                    ? 'bg-slate-300 text-slate-950 font-black'
+                                    : isThird
+                                      ? 'bg-amber-600 text-white font-black'
+                                      : 'bg-slate-800 border border-slate-700 text-slate-300'
+                                }`}
                             >
                               {isFirst ? '🥇' : isSecond ? '🥈' : isThird ? '🥉' : `#${entry.rank}`}
                             </div>
@@ -1622,7 +1610,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                             {/* Employee Photo */}
                             <div className="relative shrink-0">
                               <img
-                                src={entry.photoUrl}
+                                src={resolveEmployeeAvatar(entry.photoUrl)}
+                                onError={handleAvatarError}
                                 alt={entry.nameEn}
                                 className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-slate-700"
                               />
@@ -1642,8 +1631,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                                   {entry.cadre === 'officer'
                                     ? locale === 'bn' ? 'কর্মকর্তা' : 'Officer'
                                     : entry.cadre === 'worker'
-                                    ? locale === 'bn' ? 'শ্রমিক' : 'Worker'
-                                    : locale === 'bn' ? 'চুক্তিভিত্তিক' : 'Casual'}
+                                      ? locale === 'bn' ? 'শ্রমিক' : 'Worker'
+                                      : locale === 'bn' ? 'চুক্তিভিত্তিক' : 'Casual'}
                                 </span>
                               </div>
 
@@ -1854,11 +1843,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                     key={dept.id}
                     type="button"
                     onClick={() => setSelectedSection(dept.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                      selectedSection === dept.id
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${selectedSection === dept.id
                         ? 'bg-[#EC1C24] text-white shadow-xs'
                         : 'bg-[#F9F6F0] text-[#2A1A1B] hover:bg-[#F3ECE6] border border-[#EDE4DC]'
-                    }`}
+                      }`}
                   >
                     {locale === 'bn' ? dept.nameBn : dept.nameEn}
                   </button>
@@ -1942,11 +1930,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategoryTab('all')}
-                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${
-                  activeCategoryTab === 'all'
+                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${activeCategoryTab === 'all'
                     ? 'bg-slate-750 border-white ring-2 ring-white/80 shadow-lg scale-[1.02]'
                     : 'bg-slate-800/85 hover:bg-slate-750 border-slate-700/80 hover:border-slate-500'
-                }`}
+                  }`}
               >
                 <div className="text-[11px] text-slate-400 group-hover:text-slate-200 font-extrabold uppercase tracking-wider flex items-center justify-between">
                   <span>{locale === 'bn' ? 'টোটাল এমপ্লয়ি' : 'Total Employees'}</span>
@@ -1968,11 +1955,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategoryTab('present')}
-                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${
-                  activeCategoryTab === 'present'
+                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${activeCategoryTab === 'present'
                     ? 'bg-emerald-900/60 border-emerald-400 ring-2 ring-emerald-400 shadow-lg scale-[1.02]'
                     : 'bg-emerald-950/40 hover:bg-emerald-900/50 border-emerald-500/40 hover:border-emerald-400'
-                }`}
+                  }`}
               >
                 <div className="text-[11px] text-emerald-300 font-extrabold uppercase tracking-wider flex items-center justify-between">
                   <span>{locale === 'bn' ? 'উপস্থিত' : 'Present'}</span>
@@ -1999,11 +1985,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategoryTab('late')}
-                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${
-                  activeCategoryTab === 'late'
+                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${activeCategoryTab === 'late'
                     ? 'bg-amber-900/60 border-amber-400 ring-2 ring-amber-400 shadow-lg scale-[1.02]'
                     : 'bg-amber-950/40 hover:bg-amber-900/50 border-amber-500/40 hover:border-amber-400'
-                }`}
+                  }`}
               >
                 <div className="text-[11px] text-amber-300 font-extrabold uppercase tracking-wider flex items-center justify-between">
                   <span>{locale === 'bn' ? 'লেট (দেরি)' : 'Late Arrivals'}</span>
@@ -2029,11 +2014,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategoryTab('absent')}
-                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${
-                  activeCategoryTab === 'absent'
+                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer relative overflow-hidden ${activeCategoryTab === 'absent'
                     ? 'bg-rose-900/60 border-rose-400 ring-2 ring-rose-400 shadow-lg scale-[1.02]'
                     : 'bg-rose-950/40 hover:bg-rose-900/50 border-rose-500/40 hover:border-rose-400'
-                }`}
+                  }`}
               >
                 <div className="text-[11px] text-rose-300 font-extrabold uppercase tracking-wider flex items-center justify-between">
                   <span>{locale === 'bn' ? 'অনুপস্থিত' : 'Absent'}</span>
@@ -2057,11 +2041,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategoryTab('leave')}
-                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer col-span-2 sm:col-span-1 relative overflow-hidden ${
-                  activeCategoryTab === 'leave'
+                className={`group rounded-2xl p-3.5 border shadow-md transition-all active:scale-95 text-left cursor-pointer col-span-2 sm:col-span-1 relative overflow-hidden ${activeCategoryTab === 'leave'
                     ? 'bg-purple-900/60 border-purple-400 ring-2 ring-purple-400 shadow-lg scale-[1.02]'
                     : 'bg-purple-950/40 hover:bg-purple-900/50 border-purple-500/40 hover:border-purple-400'
-                }`}
+                  }`}
               >
                 <div className="text-[11px] text-purple-300 font-extrabold uppercase tracking-wider flex items-center justify-between">
                   <span>{locale === 'bn' ? 'ছুটিতে' : 'On Leave'}</span>
@@ -2130,11 +2113,10 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveCategoryTab(tab.id as AttendanceMetricCategory)}
-                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                      activeCategoryTab === tab.id
+                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${activeCategoryTab === tab.id
                         ? 'bg-[#2A1A1B] text-white shadow-xs'
                         : 'bg-[#F9F6F0] text-[#8C7B7C] hover:bg-[#F3ECE6] hover:text-[#2A1A1B] border border-[#EDE4DC]'
-                    }`}
+                      }`}
                   >
                     {locale === 'bn' ? tab.labelBn : tab.labelEn}
                   </button>
@@ -2165,7 +2147,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
 
                         <div className="relative shrink-0">
                           <img
-                            src={entry.photoUrl}
+                            src={resolveEmployeeAvatar(entry.photoUrl)}
+                            onError={handleAvatarError}
                             alt={entry.nameEn}
                             className="w-10 h-10 rounded-xl object-cover border border-[#EDE4DC]"
                           />
@@ -2183,19 +2166,18 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                               #{entry.empId}
                             </span>
                             <span
-                              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded ${
-                                entry.cadre === 'officer'
+                              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded ${entry.cadre === 'officer'
                                   ? 'bg-blue-50 text-blue-700 border border-blue-200'
                                   : entry.cadre === 'worker'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-purple-50 text-purple-700 border border-purple-200'
-                              }`}
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-purple-50 text-purple-700 border border-purple-200'
+                                }`}
                             >
                               {entry.cadre === 'officer'
                                 ? locale === 'bn' ? 'কর্মকর্তা' : 'Officer'
                                 : entry.cadre === 'worker'
-                                ? locale === 'bn' ? 'শ্রমিক' : 'Worker'
-                                : locale === 'bn' ? 'চুক্তিভিত্তিক' : 'Casual'}
+                                  ? locale === 'bn' ? 'শ্রমিক' : 'Worker'
+                                  : locale === 'bn' ? 'চুক্তিভিত্তিক' : 'Casual'}
                             </span>
                           </div>
 
@@ -2261,23 +2243,22 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                         {entry.status === 'leave' && (
                           <>
                             <span
-                              className={`inline-block text-[10px] font-black px-2 py-0.5 rounded-full border ${
-                                entry.leaveType === 'sick'
+                              className={`inline-block text-[10px] font-black px-2 py-0.5 rounded-full border ${entry.leaveType === 'sick'
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
                                   : entry.leaveType === 'casual'
-                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                  : entry.leaveType === 'earned'
-                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
-                                  : 'bg-purple-50 text-purple-700 border-purple-200'
-                              }`}
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : entry.leaveType === 'earned'
+                                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                      : 'bg-purple-50 text-purple-700 border-purple-200'
+                                }`}
                             >
                               {entry.leaveType === 'sick'
                                 ? locale === 'bn' ? 'অসুস্থতাজনিত (SL)' : 'Sick Leave (SL)'
                                 : entry.leaveType === 'casual'
-                                ? locale === 'bn' ? 'নৈমিত্তিক (CL)' : 'Casual Leave (CL)'
-                                : entry.leaveType === 'earned'
-                                ? locale === 'bn' ? 'অর্জিত ছুটি (EL)' : 'Earned Leave (EL)'
-                                : locale === 'bn' ? 'প্রসূতি ছুটি (ML)' : 'Maternity (ML)'}
+                                  ? locale === 'bn' ? 'নৈমিত্তিক (CL)' : 'Casual Leave (CL)'
+                                  : entry.leaveType === 'earned'
+                                    ? locale === 'bn' ? 'অর্জিত ছুটি (EL)' : 'Earned Leave (EL)'
+                                    : locale === 'bn' ? 'প্রসূতি ছুটি (ML)' : 'Maternity (ML)'}
                             </span>
                             <div className="text-[9px] text-[#8C7B7C] mt-1 font-semibold">
                               {(locale === 'bn' ? entry.leaveReasonBn : entry.leaveReasonEn) ||
@@ -2342,66 +2323,64 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   return hay.some(v => hodAllowedTokens.some(tok => v === tok || v.includes(tok) || tok.includes(v)));
                 })
                 .map(dept => {
-                const isSelected = selectedSection === dept.deptId;
+                  const isSelected = selectedSection === dept.deptId;
 
-                return (
-                  <button
-                    key={dept.deptId}
-                    type="button"
-                    onClick={() => setSelectedSection(isSelected ? 'all' : dept.deptId)}
-                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-white border-[#EC1C24] shadow-md ring-2 ring-[#EC1C24]/20'
-                        : 'bg-white border-[#EDE4DC] hover:border-slate-300 hover:shadow-xs'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-black text-[#2A1A1B] truncate">
-                        {locale === 'bn' ? dept.nameBn : dept.nameEn}
-                      </span>
-                      <span
-                        className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${
-                          dept.attendanceRate >= 80
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : dept.attendanceRate >= 60
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                  return (
+                    <button
+                      key={dept.deptId}
+                      type="button"
+                      onClick={() => setSelectedSection(isSelected ? 'all' : dept.deptId)}
+                      className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${isSelected
+                          ? 'bg-white border-[#EC1C24] shadow-md ring-2 ring-[#EC1C24]/20'
+                          : 'bg-white border-[#EDE4DC] hover:border-slate-300 hover:shadow-xs'
                         }`}
-                      >
-                        {locale === 'bn' ? `${toBanglaDigits(dept.attendanceRate)}%` : `${dept.attendanceRate}%`}
-                      </span>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
-                      <div
-                        className="bg-emerald-500 h-full rounded-full transition-all duration-300"
-                        style={{ width: `${dept.attendanceRate}%` }}
-                      />
-                    </div>
-
-                    {/* Counts Row */}
-                    <div className="flex items-center justify-between text-[10px] text-[#8C7B7C] font-semibold mt-2 pt-1 border-t border-slate-100">
-                      <span>
-                        {locale === 'bn' ? 'উপস্থিত:' : 'Present:'}{' '}
-                        <strong className="text-emerald-700 font-bold">
-                          {locale === 'bn' ? `${toBanglaDigits(dept.present)}/${toBanglaDigits(dept.total)}` : `${dept.present}/${dept.total}`}
-                        </strong>
-                      </span>
-                      {dept.late > 0 && (
-                        <span className="text-amber-700 font-bold">
-                          {locale === 'bn' ? `${toBanglaDigits(dept.late)} লেট` : `${dept.late} Late`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-black text-[#2A1A1B] truncate">
+                          {locale === 'bn' ? dept.nameBn : dept.nameEn}
                         </span>
-                      )}
-                      {dept.absent > 0 && (
-                        <span className="text-rose-600 font-bold">
-                          {locale === 'bn' ? `${toBanglaDigits(dept.absent)} অনু.` : `${dept.absent} Abs.`}
+                        <span
+                          className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${dept.attendanceRate >= 80
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : dept.attendanceRate >= 60
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            }`}
+                        >
+                          {locale === 'bn' ? `${toBanglaDigits(dept.attendanceRate)}%` : `${dept.attendanceRate}%`}
                         </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
+                        <div
+                          className="bg-emerald-500 h-full rounded-full transition-all duration-300"
+                          style={{ width: `${dept.attendanceRate}%` }}
+                        />
+                      </div>
+
+                      {/* Counts Row */}
+                      <div className="flex items-center justify-between text-[10px] text-[#8C7B7C] font-semibold mt-2 pt-1 border-t border-slate-100">
+                        <span>
+                          {locale === 'bn' ? 'উপস্থিত:' : 'Present:'}{' '}
+                          <strong className="text-emerald-700 font-bold">
+                            {locale === 'bn' ? `${toBanglaDigits(dept.present)}/${toBanglaDigits(dept.total)}` : `${dept.present}/${dept.total}`}
+                          </strong>
+                        </span>
+                        {dept.late > 0 && (
+                          <span className="text-amber-700 font-bold">
+                            {locale === 'bn' ? `${toBanglaDigits(dept.late)} লেট` : `${dept.late} Late`}
+                          </span>
+                        )}
+                        {dept.absent > 0 && (
+                          <span className="text-rose-600 font-bold">
+                            {locale === 'bn' ? `${toBanglaDigits(dept.absent)} অনু.` : `${dept.absent} Abs.`}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
           </div>
 
@@ -2431,9 +2410,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       setBottomSerialMode('in');
                       setBottomDeltaFilter('all');
                     }}
-                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                      bottomSerialMode === 'in' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-white/80 hover:text-white'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${bottomSerialMode === 'in' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-white/80 hover:text-white'
+                      }`}
                   >
                     {locale === 'bn' ? 'কে কার আগে ঢুকছে (IN)' : 'IN Serial'}
                   </button>
@@ -2443,9 +2421,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                       setBottomSerialMode('out');
                       setBottomDeltaFilter('all');
                     }}
-                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                      bottomSerialMode === 'out' ? 'bg-amber-400 text-slate-950 font-black' : 'text-white/80 hover:text-white'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${bottomSerialMode === 'out' ? 'bg-amber-400 text-slate-950 font-black' : 'text-white/80 hover:text-white'
+                      }`}
                   >
                     {locale === 'bn' ? 'কে কার আগে যাচ্ছে (OUT)' : 'OUT Serial'}
                   </button>
@@ -2455,18 +2432,16 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   <button
                     type="button"
                     onClick={() => setBottomDeltaFilter('all')}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
-                      bottomDeltaFilter === 'all' ? 'bg-[#EC1C24] text-white' : 'text-white/70 hover:text-white'
-                    }`}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${bottomDeltaFilter === 'all' ? 'bg-[#EC1C24] text-white' : 'text-white/70 hover:text-white'
+                      }`}
                   >
                     {locale === 'bn' ? 'সকল' : 'All'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setBottomDeltaFilter('early')}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
-                      bottomDeltaFilter === 'early' ? 'bg-emerald-500 text-slate-950' : 'text-white/70 hover:text-white'
-                    }`}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${bottomDeltaFilter === 'early' ? 'bg-emerald-500 text-slate-950' : 'text-white/70 hover:text-white'
+                      }`}
                   >
                     {bottomSerialMode === 'in'
                       ? locale === 'bn' ? 'আগে ঢুকেছে' : 'Early IN'
@@ -2475,9 +2450,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                   <button
                     type="button"
                     onClick={() => setBottomDeltaFilter('late')}
-                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${
-                      bottomDeltaFilter === 'late' ? 'bg-amber-400 text-slate-950' : 'text-white/70 hover:text-white'
-                    }`}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer ${bottomDeltaFilter === 'late' ? 'bg-amber-400 text-slate-950' : 'text-white/70 hover:text-white'
+                      }`}
                   >
                     {bottomSerialMode === 'in'
                       ? locale === 'bn' ? 'পরে ঢুকেছে (Late)' : 'Late IN'
@@ -2528,7 +2502,8 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                           <td className="p-3 font-bold text-[#2A1A1B]">
                             <div className="flex items-center gap-2">
                               <img
-                                src={item.entry.photoUrl}
+                                src={resolveEmployeeAvatar(item.entry.photoUrl)}
+                                onError={handleAvatarError}
                                 alt={item.entry.nameEn}
                                 className="w-7 h-7 rounded-full object-cover border border-[#EDE4DC]"
                               />
@@ -2550,15 +2525,14 @@ export const LiveAttendanceMonitor: React.FC<LiveAttendanceMonitorProps> = ({
                           <td className="p-3 font-mono font-bold text-amber-700">{item.entry.outAt || '-'}</td>
                           <td className="p-3 text-right">
                             <span
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
-                                bottomSerialMode === 'in'
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${bottomSerialMode === 'in'
                                   ? item.deltaMin <= 0
                                     ? 'bg-emerald-50 text-emerald-700'
                                     : 'bg-red-50 text-[#EC1C24]'
                                   : item.deltaMin >= 0
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-amber-50 text-amber-800'
-                              }`}
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-800'
+                                }`}
                             >
                               {deltaText}
                             </span>

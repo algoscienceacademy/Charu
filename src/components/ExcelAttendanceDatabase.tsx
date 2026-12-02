@@ -12,6 +12,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
+import { handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet,
@@ -1285,10 +1286,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
                     >
                       {visibleCols.photo && (
                         <img
-                          src={
-                            row.emp.photoUrl ||
-                            'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'
-                          }
+                          src={resolveEmployeeAvatar(row.emp.photoUrl)}
+                          onError={handleAvatarError}
                           alt={row.emp.nameEn}
                           className="w-6 h-6 rounded-full object-cover border border-[#EDE4DC] shrink-0"
                         />
@@ -1407,10 +1406,8 @@ export const ExcelAttendanceDatabase: React.FC<ExcelAttendanceDatabaseProps> = (
             <div className="bg-[#0D0D0D] p-5 text-white flex items-center justify-between border-b-2 border-[#EC1C24]">
               <div className="flex items-center gap-3">
                 <img
-                  src={
-                    profileModalEmp.photoUrl ||
-                    'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'
-                  }
+                  src={resolveEmployeeAvatar(profileModalEmp.photoUrl)}
+                  onError={handleAvatarError}
                   alt={profileModalEmp.nameEn}
                   className="w-12 h-12 rounded-2xl object-cover border-2 border-[#EC1C24]"
                 />

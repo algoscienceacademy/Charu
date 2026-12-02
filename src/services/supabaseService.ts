@@ -19,6 +19,7 @@ import {
   UserSession,
 } from '../types';
 import { RolePermissionMap, DEFAULT_ROLE_PERMISSIONS } from '../data/permissionsData';
+import { isDemoAvatarUrl, resolveEmployeeAvatar } from '../utils/avatar';
 
 // ============================================================================
 // PROFILES & AUTH USERS
@@ -34,7 +35,7 @@ export function mapProfileRowToUserSession(row: any): UserSession {
     deptIds: Array.isArray(row.dept_ids) ? row.dept_ids : ['casting'],
     deptNameEn: row.dept_name_en || 'Casting & Moulding',
     deptNameBn: row.dept_name_bn || 'কাস্টিং ও মোল্ডিং',
-    avatarUrl: row.avatar_url || '',
+    avatarUrl: resolveEmployeeAvatar(row.avatar_url),
     locale: (row.locale as 'en' | 'bn') || 'bn',
     active: row.active !== false,
     mustChangePassword: Boolean(row.must_change_password),
@@ -55,7 +56,7 @@ export async function fetchUserProfile(userId: string): Promise<UserSession | nu
       .select('photo_url')
       .eq('emp_id', data.emp_id)
       .maybeSingle();
-    if (empRow?.photo_url && !empRow.photo_url.includes('1507003211169')) {
+    if (empRow?.photo_url && !isDemoAvatarUrl(empRow.photo_url)) {
       session.avatarUrl = empRow.photo_url;
     }
   }
@@ -364,7 +365,7 @@ export async function fetchEmployees(): Promise<Employee[]> {
       deviceCode: row.device_code || row.emp_id,
       nameEn: row.name_en,
       nameBn: row.name_bn || row.name_en,
-      photoUrl: row.photo_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+      photoUrl: resolveEmployeeAvatar(row.photo_url),
       gender: row.gender || 'male',
       dob: row.dob || '1995-01-01',
       phone: row.phone || '',
@@ -401,7 +402,7 @@ export async function upsertEmployee(emp: Employee) {
     updated_at: new Date().toISOString(),
   });
   if (error) throw error;
-  if (emp.photoUrl && !emp.photoUrl.includes('1507003211169')) {
+  if (emp.photoUrl && !isDemoAvatarUrl(emp.photoUrl)) {
     await supabase
       .from('profiles')
       .update({ avatar_url: emp.photoUrl, updated_at: new Date().toISOString() })

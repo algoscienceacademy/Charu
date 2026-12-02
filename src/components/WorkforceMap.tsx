@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useMemo, useRef } from 'react';
+import { handleAvatarError, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   MapPin,
   ZoomIn,
@@ -99,15 +100,15 @@ export const DESIGNATION_FILTER_OPTIONS: {
   nameBn: string;
   nameEn: string;
 }[] = [
-  { id: 'all', nameBn: 'সকল পদবি (All Designations)', nameEn: 'All Designations' },
-  { id: 'hod', nameBn: 'বিভাগীয় প্রধান (HOD / Department Head)', nameEn: 'Head of Department (HOD)' },
-  { id: 'supervisor', nameBn: 'সুপারভাইজার (Section Supervisor)', nameEn: 'Section Supervisor' },
-  { id: 'employee', nameBn: 'এমপ্লয়ি / অপারেটর (General Employee)', nameEn: 'Employee / Operator' },
-  { id: 'technician', nameBn: 'সিনিয়র টেকনিশিয়ান (Senior Technician)', nameEn: 'Senior Technician' },
-  { id: 'operator', nameBn: 'মেশিন অপারেটর (Machine Operator)', nameEn: 'Machine Operator' },
-  { id: 'officer', nameBn: 'এক্সিকিউটিভ / অফিসার (Executive)', nameEn: 'Executive / Officer' },
-  { id: 'helper', nameBn: 'উৎপাদন সহকারী (Production Assistant)', nameEn: 'Production Assistant' },
-];
+    { id: 'all', nameBn: 'সকল পদবি (All Designations)', nameEn: 'All Designations' },
+    { id: 'hod', nameBn: 'বিভাগীয় প্রধান (HOD / Department Head)', nameEn: 'Head of Department (HOD)' },
+    { id: 'supervisor', nameBn: 'সুপারভাইজার (Section Supervisor)', nameEn: 'Section Supervisor' },
+    { id: 'employee', nameBn: 'এমপ্লয়ি / অপারেটর (General Employee)', nameEn: 'Employee / Operator' },
+    { id: 'technician', nameBn: 'সিনিয়র টেকনিশিয়ান (Senior Technician)', nameEn: 'Senior Technician' },
+    { id: 'operator', nameBn: 'মেশিন অপারেটর (Machine Operator)', nameEn: 'Machine Operator' },
+    { id: 'officer', nameBn: 'এক্সিকিউটিভ / অফিসার (Executive)', nameEn: 'Executive / Officer' },
+    { id: 'helper', nameBn: 'উৎপাদন সহকারী (Production Assistant)', nameEn: 'Production Assistant' },
+  ];
 
 export const WorkforceMap: React.FC<WorkforceMapProps> = ({
   employees,
@@ -389,10 +390,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
     setHoveredDistrict(prev =>
       prev
         ? {
-            ...prev,
-            x: e.clientX - rect.left,
-            y: e.clientY - rect.top,
-          }
+          ...prev,
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        }
         : null
     );
   };
@@ -474,11 +475,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
             <button
               type="button"
               onClick={() => setIsEmptyMapPreview(prev => !prev)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 shadow-xs ${
-                isEmptyMapPreview
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 shadow-xs ${isEmptyMapPreview
                   ? 'bg-[#0D8A6A] text-white border-[#0D8A6A]'
                   : 'bg-[#FBF6F2] text-[#2A1A1B] border-[#EDE4DC] hover:border-[#0D8A6A]'
-              }`}
+                }`}
               title={
                 locale === 'bn'
                   ? 'যখন কোনো এমপ্লয়ি অনবোর্ড করা নেই তখন ডিফল্ট ম্যাপ (০/৬৪) কেমন দেখাবে তা দেখুন'
@@ -492,8 +492,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                     ? 'অনবোর্ডেড কর্মী ম্যাপে ফিরুন'
                     : 'Show Active Workforce Map'
                   : locale === 'bn'
-                  ? 'ডিফল্ট ম্যাপ দেখুন (০/৬৪)'
-                  : 'Default Empty Map (0/64)'}
+                    ? 'ডিফল্ট ম্যাপ দেখুন (০/৬৪)'
+                    : 'Default Empty Map (0/64)'}
               </span>
             </button>
 
@@ -539,11 +539,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                   setSelectedDistrictFilter('habiganj');
                   setSelectedDesignation('all');
                 }}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition border flex items-center gap-1 ${
-                  selectedSection === 'casting' && selectedDistrictFilter === 'habiganj' && !isEmptyMapPreview
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition border flex items-center gap-1 ${selectedSection === 'casting' && selectedDistrictFilter === 'habiganj' && !isEmptyMapPreview
                     ? 'bg-[#EC1C24] text-white border-[#EC1C24] shadow-xs'
                     : 'bg-white text-[#2A1A1B] border-[#EDE4DC] hover:border-[#EC1C24]'
-                }`}
+                  }`}
               >
                 <Sparkles className="w-3 h-3" />
                 <span>{locale === 'bn' ? 'কাস্টিং + হবিগঞ্জ জেলা' : 'Casting + Habiganj'}</span>
@@ -557,11 +556,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                   setSelectedDistrictFilter('habiganj');
                   setSelectedDesignation('all');
                 }}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition border ${
-                  selectedSection === 'all' && selectedDistrictFilter === 'habiganj' && !isEmptyMapPreview
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition border ${selectedSection === 'all' && selectedDistrictFilter === 'habiganj' && !isEmptyMapPreview
                     ? 'bg-[#0D8A6A] text-white border-[#0D8A6A] shadow-xs'
                     : 'bg-white text-[#2A1A1B] border-[#EDE4DC] hover:border-[#0D8A6A]'
-                }`}
+                  }`}
               >
                 <span>{locale === 'bn' ? 'সকল সেকশন + হবিগঞ্জ' : 'All Sections + Habiganj'}</span>
               </button>
@@ -570,15 +568,15 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 selectedDistrictFilter !== 'all' ||
                 selectedDesignation !== 'all' ||
                 isEmptyMapPreview) && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#2A1A1B] text-white hover:bg-black transition flex items-center gap-1"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>{locale === 'bn' ? 'সকল ফিল্টার রিসেট' : 'Reset All'}</span>
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#2A1A1B] text-white hover:bg-black transition flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{locale === 'bn' ? 'সকল ফিল্টার রিসেট' : 'Reset All'}</span>
+                  </button>
+                )}
             </div>
           </div>
 
@@ -720,9 +718,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       >
                         <div className="flex items-center gap-2">
                           <span
-                            className={`w-2.5 h-2.5 rounded-full ${
-                              count > 0 ? 'bg-[#0D8A6A]' : 'bg-[#D6CFC2]'
-                            }`}
+                            className={`w-2.5 h-2.5 rounded-full ${count > 0 ? 'bg-[#0D8A6A]' : 'bg-[#D6CFC2]'
+                              }`}
                           />
                           <span className="font-bold text-[#2A1A1B]">
                             {locale === 'bn' ? dist.nameBn : dist.nameEn}
@@ -747,22 +744,20 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 <button
                   type="button"
                   onClick={() => setAddressType('permanent')}
-                  className={`px-2.5 py-1.5 rounded-lg transition ${
-                    addressType === 'permanent'
+                  className={`px-2.5 py-1.5 rounded-lg transition ${addressType === 'permanent'
                       ? 'bg-[#2A1A1B] text-white'
                       : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-                  }`}
+                    }`}
                 >
                   {locale === 'bn' ? 'স্থায়ী ঠিকানা' : 'Permanent'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setAddressType('present')}
-                  className={`px-2.5 py-1.5 rounded-lg transition ${
-                    addressType === 'present'
+                  className={`px-2.5 py-1.5 rounded-lg transition ${addressType === 'present'
                       ? 'bg-[#2A1A1B] text-white'
                       : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-                  }`}
+                    }`}
                 >
                   {locale === 'bn' ? 'বর্তমান ঠিকানা' : 'Present'}
                 </button>
@@ -773,11 +768,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 <button
                   type="button"
                   onClick={() => setMapColorScheme('emerald')}
-                  className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${
-                    mapColorScheme === 'emerald'
+                  className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${mapColorScheme === 'emerald'
                       ? 'bg-[#0D8A6A] text-white'
                       : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-                  }`}
+                    }`}
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-300" />
                   <span>{locale === 'bn' ? 'সবুজ থিম' : 'Green'}</span>
@@ -785,11 +779,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 <button
                   type="button"
                   onClick={() => setMapColorScheme('crimson')}
-                  className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${
-                    mapColorScheme === 'crimson'
+                  className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${mapColorScheme === 'crimson'
                       ? 'bg-[#EC1C24] text-white'
                       : 'text-[#8C7B7C] hover:text-[#2A1A1B]'
-                  }`}
+                    }`}
                 >
                   <span className="w-2 h-2 rounded-full bg-red-300" />
                   <span>{locale === 'bn' ? 'লাল থিম' : 'Red'}</span>
@@ -926,8 +919,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                           ? `${currentSectionLabel}-এ কর্মী:`
                           : `Staff in ${currentSectionLabel}:`
                         : locale === 'bn'
-                        ? 'মোট কর্মী সংখ্যা:'
-                        : 'Total Employees:'}
+                          ? 'মোট কর্মী সংখ্যা:'
+                          : 'Total Employees:'}
                     </span>
                     <div className="flex items-baseline gap-1">
                       <span
@@ -1004,8 +997,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       fillColor = isHovered
                         ? '#06A77D'
                         : isSelectedDistrict
-                        ? '#096B52'
-                        : '#0D8A6A';
+                          ? '#096B52'
+                          : '#0D8A6A';
                       fillOpacity = isHovered ? 0.98 : 0.94;
                     } else {
                       // Charu Red density ramp style
@@ -1013,8 +1006,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                         count >= 6
                           ? '#C81922'
                           : count >= 3
-                          ? '#E02F35'
-                          : '#EE5A45';
+                            ? '#E02F35'
+                            : '#EE5A45';
                       fillOpacity = isHovered ? 0.98 : 0.92;
                     }
                   } else if (isSelectedDistrict && !isEmptyMapPreview) {
@@ -1030,18 +1023,18 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                     isSelectedDistrict && !isEmptyMapPreview
                       ? '#1C1B18'
                       : isHovered
-                      ? '#FFFFFF'
-                      : hasEmployees && isVisibleByFilter
-                      ? '#F6F2E9'
-                      : 'transparent';
+                        ? '#FFFFFF'
+                        : hasEmployees && isVisibleByFilter
+                          ? '#F6F2E9'
+                          : 'transparent';
 
                   const strokeWidth = isSelectedDistrict
                     ? 5.5
                     : isHovered
-                    ? 4.5
-                    : hasEmployees && isVisibleByFilter
-                    ? 2.5
-                    : 0;
+                      ? 4.5
+                      : hasEmployees && isVisibleByFilter
+                        ? 2.5
+                        : 0;
 
                   return (
                     <path
@@ -1071,14 +1064,14 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       hoveredDistrict?.district.id === a.id
                         ? 2
                         : selectedDistrictFilter === a.id
-                        ? 1
-                        : 0;
+                          ? 1
+                          : 0;
                     const bPriority =
                       hoveredDistrict?.district.id === b.id
                         ? 2
                         : selectedDistrictFilter === b.id
-                        ? 1
-                        : 0;
+                          ? 1
+                          : 0;
                     return aPriority - bPriority;
                   })
                   .map(dist => {
@@ -1259,8 +1252,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       ? `${selectedDistrictGeo.nameBn} জেলা`
                       : `${selectedDistrictGeo.nameEn} District`
                     : locale === 'bn'
-                    ? 'সকল জেলা'
-                    : 'All Districts'}{' '}
+                      ? 'সকল জেলা'
+                      : 'All Districts'}{' '}
                   ·{' '}
                   <span className="text-[#0D8A6A]">
                     {selectedSection === 'all'
@@ -1290,11 +1283,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 onClick={() =>
                   setSelectedDesignation(prev => (prev === 'hod' ? 'all' : 'hod'))
                 }
-                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${
-                  selectedDesignation === 'hod'
+                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${selectedDesignation === 'hod'
                     ? 'border-[#EC1C24] bg-[#FDE8E9]/60 ring-2 ring-[#EC1C24]/20 shadow-xs'
                     : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#EC1C24]/50'
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-extrabold uppercase text-[#EC1C24] bg-[#FDE8E9] px-2 py-0.5 rounded-md">
@@ -1323,11 +1315,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 onClick={() =>
                   setSelectedDesignation(prev => (prev === 'supervisor' ? 'all' : 'supervisor'))
                 }
-                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${
-                  selectedDesignation === 'supervisor'
+                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${selectedDesignation === 'supervisor'
                     ? 'border-[#0D8A6A] bg-[#E7F6EC]/70 ring-2 ring-[#0D8A6A]/20 shadow-xs'
                     : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-[#0D8A6A]/50'
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-extrabold uppercase text-[#0D8A6A] bg-[#E7F6EC] px-2 py-0.5 rounded-md">
@@ -1356,11 +1347,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                 onClick={() =>
                   setSelectedDesignation(prev => (prev === 'employee' ? 'all' : 'employee'))
                 }
-                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${
-                  selectedDesignation === 'employee'
+                className={`p-3 rounded-2xl border text-left transition flex flex-col justify-between ${selectedDesignation === 'employee'
                     ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-600/20 shadow-xs'
                     : 'border-[#EDE4DC] bg-[#FBF6F2] hover:bg-white hover:border-indigo-400'
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-extrabold uppercase text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-md">
@@ -1461,7 +1451,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <img
-                          src={emp.photoUrl}
+                          src={resolveEmployeeAvatar(emp.photoUrl)}
+                          onError={handleAvatarError}
                           alt={emp.nameEn}
                           className="w-10 h-10 rounded-full object-cover border border-[#EDE4DC] shrink-0"
                         />
@@ -1478,25 +1469,24 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                           {/* Designation & Section Badges */}
                           <div className="flex flex-wrap items-center gap-1.5 mt-1">
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                                roleGrp === 'hod'
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${roleGrp === 'hod'
                                   ? 'bg-[#FDE8E9] text-[#EC1C24]'
                                   : roleGrp === 'supervisor'
-                                  ? 'bg-[#E7F6EC] text-[#0D8A6A]'
-                                  : 'bg-indigo-50 text-indigo-700'
-                              }`}
+                                    ? 'bg-[#E7F6EC] text-[#0D8A6A]'
+                                    : 'bg-indigo-50 text-indigo-700'
+                                }`}
                             >
                               {roleGrp === 'hod'
                                 ? locale === 'bn'
                                   ? `বিভাগীয় প্রধান (${emp.employment?.designationName || 'HOD'})`
                                   : emp.employment?.designationName || 'HOD'
                                 : roleGrp === 'supervisor'
-                                ? locale === 'bn'
-                                  ? `সুপারভাইজার (${emp.employment?.designationName || 'Supervisor'})`
-                                  : emp.employment?.designationName || 'Supervisor'
-                                : locale === 'bn'
-                                ? `এমপ্লয়ি (${emp.employment?.designationName || 'Worker'})`
-                                : emp.employment?.designationName || 'Worker'}
+                                  ? locale === 'bn'
+                                    ? `সুপারভাইজার (${emp.employment?.designationName || 'Supervisor'})`
+                                    : emp.employment?.designationName || 'Supervisor'
+                                  : locale === 'bn'
+                                    ? `এমপ্লয়ি (${emp.employment?.designationName || 'Worker'})`
+                                    : emp.employment?.designationName || 'Worker'}
                             </span>
 
                             <span className="text-[10px] font-semibold text-[#2A1A1B] bg-white border border-[#EDE4DC] px-2 py-0.5 rounded-md">
@@ -1549,8 +1539,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       ? 'ডিফল্ট খালি ম্যাপ প্রিভিউ সক্রিয় (০ জন কর্মী)'
                       : 'Default Empty Map Preview Active (0 Employees)'
                     : locale === 'bn'
-                    ? 'এই ফিল্টারে কোনো কর্মী পাওয়া যায়নি'
-                    : 'No employees match the current filter combination'}
+                      ? 'এই ফিল্টারে কোনো কর্মী পাওয়া যায়নি'
+                      : 'No employees match the current filter combination'}
                 </div>
                 <p className="text-[11px] text-[#8C7B7C]">
                   {locale === 'bn'
@@ -1597,11 +1587,10 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                           );
                         }
                       }}
-                      className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
-                        isCurrent
+                      className={`p-2.5 rounded-xl border transition-all cursor-pointer ${isCurrent
                           ? 'border-[#0D8A6A] bg-[#E7F6EC]/50'
                           : 'border-[#EDE4DC] hover:border-[#8C7B7C] bg-[#FBF6F2]/50'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between text-xs mb-1">
                         <div className="flex items-center gap-2">
@@ -1648,8 +1637,8 @@ export const WorkforceMap: React.FC<WorkforceMapProps> = ({
                       ? 'সংক্ষিপ্ত করুন'
                       : 'Show Less'
                     : locale === 'bn'
-                    ? `সকল সক্রিয় জেলা দেখুন (${toBanglaDigits(distribution.stats.length)}টি)`
-                    : `Show All (${distribution.stats.length} districts)`}
+                      ? `সকল সক্রিয় জেলা দেখুন (${toBanglaDigits(distribution.stats.length)}টি)`
+                      : `Show All (${distribution.stats.length} districts)`}
                 </span>
                 {showAllRanked ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>

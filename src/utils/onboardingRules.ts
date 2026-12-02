@@ -193,7 +193,7 @@ export const PRESET_CITIZEN_RECORDS: CitizenIdentityRecord[] = [
     gender: 'male',
     bloodGroup: 'B+',
     phoneSuggested: '+8801712-884920',
-    photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: 'EC_NID_SERVER',
     permanentAddress: {
       divisionId: 'sylhet',
@@ -225,7 +225,7 @@ export const PRESET_CITIZEN_RECORDS: CitizenIdentityRecord[] = [
     gender: 'female',
     bloodGroup: 'O+',
     phoneSuggested: '+8801819-442105',
-    photoUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: 'EC_NID_SERVER',
     permanentAddress: {
       divisionId: 'sylhet',
@@ -257,7 +257,7 @@ export const PRESET_CITIZEN_RECORDS: CitizenIdentityRecord[] = [
     gender: 'male',
     bloodGroup: 'A+',
     phoneSuggested: '+8801711-903412',
-    photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: 'EC_NID_SERVER',
     permanentAddress: {
       divisionId: 'sylhet',
@@ -289,7 +289,7 @@ export const PRESET_CITIZEN_RECORDS: CitizenIdentityRecord[] = [
     gender: 'male',
     bloodGroup: 'AB+',
     phoneSuggested: '+8801914-775231',
-    photoUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: 'BDRIS_BIRTH_SERVER',
     permanentAddress: {
       divisionId: 'chattogram',
@@ -321,7 +321,7 @@ export const PRESET_CITIZEN_RECORDS: CitizenIdentityRecord[] = [
     gender: 'female',
     bloodGroup: 'O+',
     phoneSuggested: '+8801615-663890',
-    photoUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: 'BDRIS_BIRTH_SERVER',
     permanentAddress: {
       divisionId: 'sylhet',
@@ -895,10 +895,7 @@ export function lookupCitizenByNidOrBrn(
     gender: person.gender,
     bloodGroup,
     phoneSuggested: `+8801715-${lastFour}82`.slice(0, 15),
-    photoUrl:
-      person.gender === 'female'
-        ? 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=180&auto=format&fit=crop&q=80'
-        : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=180&auto=format&fit=crop&q=80',
+    photoUrl: './assets/charu-default-avatar.png',
     verifiedSource: docType === 'nid' ? 'EC_NID_SERVER' : 'BDRIS_BIRTH_SERVER',
     permanentAddress: loc,
   };

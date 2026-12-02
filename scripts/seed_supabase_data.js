@@ -32,7 +32,7 @@ async function main() {
       status: 'active',
       accessTag: 'employee',
       isActive: true,
-      photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
+      photoUrl: './assets/charu-default-avatar.png',
       employment: {
         joinDate: '2021-01-10',
         type: 'permanent',
@@ -60,7 +60,7 @@ async function main() {
       status: 'active',
       accessTag: 'employee',
       isActive: true,
-      photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
+      photoUrl: './assets/charu-default-avatar.png',
       employment: {
         joinDate: '2020-05-12',
         type: 'permanent',
@@ -88,7 +88,7 @@ async function main() {
       status: 'active',
       accessTag: 'hod',
       isActive: true,
-      photoUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150',
+      photoUrl: './assets/charu-default-avatar.png',
       employment: {
         joinDate: '2018-02-01',
         type: 'permanent',
@@ -116,7 +116,7 @@ async function main() {
       status: 'active',
       accessTag: 'supervisor',
       isActive: true,
-      photoUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150',
+      photoUrl: './assets/charu-default-avatar.png',
       employment: {
         joinDate: '2019-06-15',
         type: 'permanent',
@@ -144,7 +144,7 @@ async function main() {
       status: 'active',
       accessTag: 'employee',
       isActive: true,
-      photoUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150',
+      photoUrl: './assets/charu-default-avatar.png',
       employment: {
         joinDate: '2022-03-01',
         type: 'permanent',

@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useMemo, useRef } from 'react';
+import { DEFAULT_AVATAR_URL, handleAvatarError, isDemoAvatarUrl, resolveEmployeeAvatar } from '../utils/avatar';
 import {
   UserPlus,
   Users,
@@ -523,7 +524,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={emp.photoUrl}
+                        src={resolveEmployeeAvatar(emp.photoUrl)}
+                        onError={handleAvatarError}
                         alt={emp.nameEn}
                         className="w-12 h-12 rounded-2xl object-cover border-2 border-white shadow-xs shrink-0"
                       />
@@ -653,7 +655,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <div className="flex flex-col items-center gap-1.5 shrink-0">
                   <div className="relative group">
                     <img
-                      src={editPhotoUrl || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150'}
+                      src={resolveEmployeeAvatar(editPhotoUrl)}
+                      onError={handleAvatarError}
                       alt="Employee"
                       className="w-20 h-24 object-cover rounded-xl border-2 border-slate-300 shadow-sm"
                     />
@@ -673,11 +676,11 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                       className="hidden"
                     />
                   </div>
-                  {editPhotoUrl && !editPhotoUrl.includes('images.unsplash.com') && (
+                  {!isDemoAvatarUrl(editPhotoUrl) && (
                     <button
                       type="button"
                       onClick={async () => {
-                        const defaultAvatar = 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150';
+                        const defaultAvatar = DEFAULT_AVATAR_URL;
                         const oldUrl = editPhotoUrl;
                         setEditPhotoUrl(defaultAvatar);
                         await deleteFileFromStorage(oldUrl).catch(() => {});
