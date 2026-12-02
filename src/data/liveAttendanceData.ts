@@ -6,6 +6,8 @@
  * Supports Employee, HOD, and Admin multi-perspective monitors.
  */
 
+import { matchesSectionFilter } from './charuSectionsData';
+
 export type EmployeeCadre = 'officer' | 'worker' | 'casual';
 
 export interface LiveAttendanceEntry {
@@ -250,7 +252,7 @@ export function filterAdminLiveAttendance(
 
     // Dept / Section filter
     if (filters.department !== 'all') {
-      if (entry.deptId !== filters.department && entry.sectionId !== filters.department) {
+      if (!matchesSectionFilter(entry, filters.department)) {
         return false;
       }
     }

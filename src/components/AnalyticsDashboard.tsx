@@ -31,7 +31,7 @@ import {
   OvertimeRecord,
   Role,
 } from '../types';
-import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections, matchesSectionFilter } from '../data/charuSectionsData';
 import { formatLocalizedNumber, toBanglaDigits } from '../data/translations';
 import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 
@@ -137,18 +137,17 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         });
       }
     } else if (selectedSection !== 'all') {
-      const target = selectedSection.toLowerCase();
-      base = base.filter(e => {
-        const hay = [
-          e.employment?.sectionId,
-          e.employment?.sectionName,
-          e.employment?.deptId,
-          e.employment?.deptName,
-        ]
-          .filter(Boolean)
-          .map(s => String(s).toLowerCase());
-        return hay.some(v => v === target || v.includes(target));
-      });
+      base = base.filter(e =>
+        matchesSectionFilter(
+          {
+            deptId: e.employment?.deptId,
+            sectionId: e.employment?.sectionId,
+            deptName: e.employment?.deptName,
+            sectionName: e.employment?.sectionName,
+          },
+          selectedSection
+        )
+      );
     }
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();

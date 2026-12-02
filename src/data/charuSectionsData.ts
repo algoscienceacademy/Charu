@@ -103,7 +103,7 @@ export const CHARU_FACTORY_SECTIONS: FactorySection[] = [
     nameEn: 'Inspection & Spray',
     nameBn: 'ইন্সপেকশন ও স্প্রে',
     category: 'Production',
-    aliases: ['inspection & spray', 'inspection and spray', 'spray & inspection', 'spray', 'spray inspection booth', 'glazing'],
+    aliases: ['inspection & spray', 'inspection and spray', 'spray & inspection', 'spray-inspection', 'spray', 'spray inspection booth', 'glazing'],
   },
   {
     id: 'iqc',
@@ -175,7 +175,7 @@ export const CHARU_FACTORY_SECTIONS: FactorySection[] = [
     nameEn: 'Laboratory, Body & Glaze',
     nameBn: 'ল্যাবরেটরি, বডি ও গ্লেজ',
     category: 'R&D & Production',
-    aliases: ['laboratory, body & glaze', 'laboratory', 'lab', 'body & glaze', 'body', 'r & d'],
+    aliases: ['laboratory, body & glaze', 'laboratory', 'lab', 'body & glaze', 'body-glaze', 'body', 'r & d'],
   },
   {
     id: 'final-inspection',
@@ -275,6 +275,14 @@ export function isEntityInAllowedSections(
   if (allowedCanonicalIds.size === 0) return true;
 
   // Resolve canonical section ID for the entity. Section ID/Name has strictly higher specificity than Dept ID.
+  const canonicalEntity =
+    findOfficialSection(entity.sectionId) ||
+    findOfficialSection(entity.sectionName) ||
+    findOfficialSection(entity.sectionNameEn) ||
+    findOfficialSection(entity.deptName) ||
+    findOfficialSection(entity.deptNameEn) ||
+    findOfficialSection(entity.deptId);
+
   const specificEntitySection =
     entity.sectionId ||
     entity.sectionName ||
@@ -285,13 +293,6 @@ export function isEntityInAllowedSections(
     '';
 
   const cleanEntitySection = String(specificEntitySection).trim().toLowerCase();
-  const canonicalEntity = CHARU_FACTORY_SECTIONS.find(
-    s =>
-      s.id.toLowerCase() === cleanEntitySection ||
-      s.nameEn.toLowerCase() === cleanEntitySection ||
-      (s.aliases || []).includes(cleanEntitySection)
-  );
-
   const entityCanonicalId = canonicalEntity ? canonicalEntity.id.toLowerCase() : cleanEntitySection;
 
   if (allowedCanonicalIds.has(entityCanonicalId)) {
@@ -310,4 +311,67 @@ export function isEntityInAllowedSections(
     .map(f => String(f).trim().toLowerCase());
 
   return fields.some(f => allowedCanonicalIds.has(f));
+}
+
+/**
+ * Match an employee or attendance record against a UI section/department dropdown filter value.
+ * Supports canonical 22-section IDs (including legacy DB IDs/names like 'casting', 'spray-inspection', 'body-glaze'),
+ * broad administration umbrella filters ('engineering', 'production', 'general'), and custom section names.
+ */
+export function matchesSectionFilter(
+  entity: {
+    deptId?: string | null;
+    sectionId?: string | null;
+    deptName?: string | null;
+    sectionName?: string | null;
+    deptNameEn?: string | null;
+    sectionNameEn?: string | null;
+  },
+  filterValue?: string | null
+): boolean {
+  const cleanFilter = String(filterValue || '').trim().toLowerCase();
+  if (!cleanFilter || cleanFilter === 'all') return true;
+
+  const targetSec = findOfficialSection(cleanFilter);
+  if (targetSec) {
+    const entitySec =
+      findOfficialSection(entity.sectionId) ||
+      findOfficialSection(entity.sectionName) ||
+      findOfficialSection(entity.sectionNameEn) ||
+      findOfficialSection(entity.deptName) ||
+      findOfficialSection(entity.deptNameEn);
+
+    if (entitySec && entitySec.id.toLowerCase() === targetSec.id.toLowerCase()) {
+      return true;
+    }
+
+    const targetId = targetSec.id.toLowerCase();
+    const targetName = targetSec.nameEn.toLowerCase();
+    const aliases = new Set((targetSec.aliases || []).map(a => a.toLowerCase()));
+    const fields = [
+      entity.sectionId,
+      entity.sectionName,
+      entity.sectionNameEn,
+      entity.deptName,
+      entity.deptNameEn,
+      entity.deptId,
+    ]
+      .filter(Boolean)
+      .map(v => String(v).trim().toLowerCase());
+
+    return fields.some(v => v === targetId || v === targetName || aliases.has(v));
+  }
+
+  const hay = [
+    entity.deptId,
+    entity.sectionId,
+    entity.deptName,
+    entity.sectionName,
+    entity.deptNameEn,
+    entity.sectionNameEn,
+  ]
+    .filter(Boolean)
+    .map(v => String(v).trim().toLowerCase());
+
+  return hay.some(v => v === cleanFilter || v.includes(cleanFilter));
 }

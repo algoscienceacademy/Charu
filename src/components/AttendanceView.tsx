@@ -27,7 +27,7 @@ import {
 import { AttendanceAdjustment, AttendanceRecord, Employee, Holiday, LeaveRequest, Locale, Role, Shift } from '../types';
 import { getEffectiveCustomShiftTime, resolveEmployeeShiftForDate } from '../utils/rules';
 import { formatLocalizedNumber, formatLocalizedDate, toBanglaDigits } from '../data/translations';
-import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, isEntityInAllowedSections, matchesSectionFilter } from '../data/charuSectionsData';
 import { BiometricLogs } from './BiometricLogs';
 import { LiveAttendanceMonitor } from './LiveAttendanceMonitor';
 import { ExcelAttendanceDatabase } from './ExcelAttendanceDatabase';
@@ -388,18 +388,15 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           }
         }
       } else if (selectedDept !== 'all') {
-        const dId = (emp.employment?.deptId || '').toLowerCase();
-        const sId = (emp.employment?.sectionId || '').toLowerCase();
-        const dName = (emp.employment?.deptName || '').toLowerCase();
-        const sName = (emp.employment?.sectionName || '').toLowerCase();
-        const target = selectedDept.toLowerCase();
-        const match =
-          dId === target ||
-          sId === target ||
-          dName === target ||
-          sName === target ||
-          dName.includes(target) ||
-          sName.includes(target);
+        const match = matchesSectionFilter(
+          {
+            deptId: emp.employment?.deptId,
+            sectionId: emp.employment?.sectionId,
+            deptName: emp.employment?.deptName,
+            sectionName: emp.employment?.sectionName,
+          },
+          selectedDept
+        );
         if (!match) return false;
       }
       if (searchQuery.trim()) {
