@@ -1,5 +1,7 @@
 {
   "version": 2,
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
   "rewrites": [
     { "source": "/iclock/:path*", "destination": "/api/iclock/:path*" },
     { "source": "/api/admin/delete-user/:userId", "destination": "/api/admin/delete-user?userId=:userId" },

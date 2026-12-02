@@ -51,7 +51,7 @@ export const SupabaseUserManager: React.FC<SupabaseUserManagerProps> = ({ locale
 
   // Create / Edit User Form
   const [showForm, setShowForm] = useState(false);
-  const formRef = React.useRef<HTMLDivElement>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [deliveryEmail, setDeliveryEmail] = useState('');

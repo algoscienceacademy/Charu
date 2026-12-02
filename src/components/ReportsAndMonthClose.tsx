@@ -173,7 +173,7 @@ export const ReportsAndMonthClose: React.FC<ReportsAndMonthCloseProps> = ({
       // Count approved leaves in the month from leaveRequests
       const empLeaves = leaveRequests.filter(
         lr =>
-          (lr.empId === emp.empId || lr.deviceCode === emp.empId) &&
+          (lr.empId === emp.empId || (emp.deviceCode ? lr.empId === emp.deviceCode : false)) &&
           lr.status === 'approved' &&
           ((lr.fromDate && lr.fromDate.startsWith(selectedMonth)) ||
             (lr.toDate && lr.toDate.startsWith(selectedMonth)))
@@ -185,11 +185,12 @@ export const ReportsAndMonthClose: React.FC<ReportsAndMonthCloseProps> = ({
       let flDays = 0;
 
       for (const lr of empLeaves) {
-        const days = lr.days || 1;
-        if (lr.typeId === 'CL') clDays += days;
-        else if (lr.typeId === 'SL') slDays += days;
-        else if (lr.typeId === 'EL') elDays += days;
-        else if (lr.typeId === 'FL') flDays += days;
+        const days = lr.totalDays || 1;
+        const leaveCode = (lr.leaveTypeCode || lr.leaveTypeId || '').toUpperCase();
+        if (leaveCode === 'CL') clDays += days;
+        else if (leaveCode === 'SL') slDays += days;
+        else if (leaveCode === 'EL') elDays += days;
+        else if (leaveCode === 'FL') flDays += days;
       }
 
       // If logs explicitly recorded leave status
