@@ -97,6 +97,13 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [newTermName, setNewTermName] = useState('');
   const [showAddTerminal, setShowAddTerminal] = useState(false);
 
+  // ZKTeco BioTime Server (192.168.1.201:8580) direct API sync
+  const [biotimeUrl, setBiotimeUrl] = useState('http://192.168.1.201:8580');
+  const [biotimeUser, setBiotimeUser] = useState('');
+  const [biotimePass, setBiotimePass] = useState('');
+  const [biotimeSyncing, setBiotimeSyncing] = useState(false);
+  const [autoSyncBioTime, setAutoSyncBioTime] = useState(true);
+
   const loadSupabaseDevices = useCallback(async () => {
     const [list, savedCfg] = await Promise.all([
       fetchZktecoDevices(),
@@ -108,6 +115,9 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
         ...prev,
         ...savedCfg,
       }));
+      if (savedCfg.biotimeUrl) setBiotimeUrl(String(savedCfg.biotimeUrl));
+      if (savedCfg.biotimeUser) setBiotimeUser(String(savedCfg.biotimeUser));
+      if (savedCfg.biotimePass) setBiotimePass(String(savedCfg.biotimePass));
     }
   }, []);
 
@@ -257,6 +267,81 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const handleDownloadBatLauncher = () => {
     triggerTextDownload('start-charu-bridge.bat', generateWindowsBridgeBatScript(), 'text/plain;charset=utf-8');
   };
+
+  const handleBioTimeSync = async (silent = false) => {
+    const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+    const cleanUrl = biotimeUrl.trim() || `http://${formConfig.currentCloudServerAddress || '192.168.1.201'}:${formConfig.currentCloudServerPort || 8580}`;
+    if (!eApi?.syncBioTime) {
+      if (!silent) {
+        setBannerMsg({
+          type: 'error',
+          text:
+            locale === 'bn'
+              ? 'BioTime লোকাল সার্ভার (192.168.1.201:8580) সিঙ্ক করতে অনুগ্রহ করে Electron ডেস্কটপ অ্যাপ থেকে চালান।'
+              : 'Please run from the Electron Desktop App to sync with local BioTime server (192.168.1.201:8580).',
+        });
+      }
+      return;
+    }
+    if (!silent) {
+      setBiotimeSyncing(true);
+      setBannerMsg(null);
+    }
+    try {
+      // Persist BioTime config to Supabase zkteco_state so all Electron PCs share it
+      if (!silent && biotimeUser.trim()) {
+        await saveZktecoStateConfig({
+          ...(formConfig as Record<string, any>),
+          biotimeUrl: cleanUrl,
+          biotimeUser: biotimeUser.trim(),
+          biotimePass: biotimePass,
+        }).catch(() => {});
+      }
+      const res = await eApi.syncBioTime({
+        biotimeUrl: cleanUrl,
+        username: biotimeUser.trim(),
+        password: biotimePass,
+        daysBack: 3,
+      });
+      if (res?.ok) {
+        if (!silent) {
+          setBannerMsg({
+            type: 'success',
+            text:
+              locale === 'bn'
+                ? `BioTime (192.168.1.201:8580) থেকে ${res.pulled}টি পাঞ্চ পাওয়া গেছে এবং ${res.synced}টি Supabase-এ সিঙ্ক হয়েছে!`
+                : `Pulled ${res.pulled} punches from BioTime (192.168.1.201:8580) and synced ${res.synced} to Supabase!`,
+          });
+        }
+        await fetchStatus(false);
+        await loadSupabaseDevices();
+      } else if (!silent) {
+        setBannerMsg({
+          type: 'error',
+          text: res?.error || 'BioTime sync failed.',
+        });
+      }
+    } catch (err: any) {
+      if (!silent) {
+        setBannerMsg({
+          type: 'error',
+          text: err?.message || 'BioTime connection failed.',
+        });
+      }
+    } finally {
+      if (!silent) setBiotimeSyncing(false);
+    }
+  };
+
+  // Auto-sync from BioTime every 60s when running in Electron and credentials are configured
+  useEffect(() => {
+    const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+    if (!eApi?.syncBioTime || !autoSyncBioTime || !biotimeUser.trim() || !biotimePass) return;
+    const timer = setInterval(() => {
+      handleBioTimeSync(true);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [autoSyncBioTime, biotimeUser, biotimePass, biotimeUrl]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -818,7 +903,7 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           </div>
         </div>
 
-        {/* METHOD 2: FACTORY NETWORK BRIDGE & TCP 4370 SYNC (KEEPS 192.168.1.201 ALIVE!) */}
+        {/* METHOD 2: BIOTIME (192.168.1.201:8580) DIRECT AUTO-SYNC — ZERO MACHINE CHANGES! */}
         <div className="bg-white rounded-3xl border-2 border-emerald-500/60 p-6 shadow-md flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
@@ -829,60 +914,90 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
                 <div>
                   <h3 className="text-base font-black text-[#1E1314]">
                     {locale === 'bn'
-                      ? 'পদ্ধতি ২: ফ্যাক্টরি ল্যান ব্রিজ ও ৪৩৭০ সিঙ্ক (192.168.1.201 অক্ষত রেখে)'
-                      : 'Method 2: Factory LAN Bridge & TCP 4370 (Keeps 192.168.1.201 Connected)'}
+                      ? 'পদ্ধতি ২: ZKTeco BioTime (192.168.1.201:8580) অটো-সিঙ্ক'
+                      : 'Method 2: ZKTeco BioTime (192.168.1.201:8580) Direct Sync'}
                   </h3>
                   <p className="text-xs font-bold text-[#5E4D4E]">
                     {locale === 'bn'
-                      ? 'ZKTeco সফটওয়্যার (এমপ্লয়ি/ফিঙ্গার সিঙ্ক) চালু রেখেই সরাসরি Supabase এ হাজিরা আনুন'
-                      : 'Keep built-in ZKTeco employee/fingerprint sync active while syncing directly to Supabase'}
+                      ? 'মেশিনে কোনো পরিবর্তন ছাড়াই সরাসরি BioTime সার্ভার থেকে Supabase-এ পাঞ্চ আনুন'
+                      : 'Zero machine changes — pull punches directly from BioTime server into Supabase'}
                   </p>
                 </div>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black shrink-0">
-                ফ্যাক্টরির জন্য সুপারিশকৃত
+                ১০০% উপযোগী
               </span>
             </div>
 
-            {/* Option A: Built-in Electron TCP 4370 Sync (Zero machine changes!) */}
             <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
               <div className="text-xs font-black text-emerald-900">
-                ✅ উপায় (ক) — মেশিনে কোনো সেটিং না বদলে সরাসরি Electron অ্যাপ থেকে সিঙ্ক:
+                ✅ মেশিনে কোনো সেটিং বদলাতে হবে না (যেকোনো পিসির আইপি থেকে কাজ করবে):
               </div>
               <p className="text-xs font-semibold text-emerald-950/90 leading-relaxed">
-                আপনার ৩টি মেশিনের Cloud Server IP <code className="px-1 bg-white rounded border">192.168.1.201</code> যেমন আছে তেমনই রাখুন (যাতে বিল্ট-ইন ZKTeco সফটওয়্যার থেকে নাম/আইডি ও ফিঙ্গার সিঙ্ক আগের মতোই কাজ করে)।
-                অফিস পিসিতে এই <strong>Electron ডেস্কটপ অ্যাপ</strong> খুলে উপরে থাকা{' '}
-                <span className="font-black text-emerald-700">"TCP 4370 পিং চেক"</span> ও{' '}
-                <span className="font-black text-blue-700">"পাঞ্চ সিঙ্ক (4370)"</span> বাটনে চাপলেই ৩টি মেশিন থেকে সরাসরি সুপাবেজে ডাটা চলে আসবে!
+                আপনার ৩টি মেশিন আগের মতোই <code className="px-1 bg-white rounded border">192.168.1.201:8580</code> (BioTime)-এ ডাটা পাঠাবে। নিচে BioTime-এর লগইন ইউজার/পাসওয়ার্ড দিয়ে সিঙ্ক করলেই অফিসের যেকোনো পিসি থেকে সরাসরি <strong>Supabase</strong>-এ হাজিরা চলে আসবে!
               </p>
             </div>
 
-            {/* Option B: Dual-Relay Local PC Bridge */}
-            <div className="space-y-2">
-              <div className="text-xs font-black text-[#1E1314]">
-                🔁 উপায় (খ) — Dual-Relay ব্রিজ স্ক্রিপ্ট (ZKTeco সফটওয়্যার + Supabase একসাথে):
+            {/* BioTime Credentials & Sync Box */}
+            <div className="p-4 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] space-y-3">
+              <div>
+                <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
+                  BioTime সার্ভার অ্যাড্রেস (Server URL)
+                </label>
+                <input
+                  type="text"
+                  value={biotimeUrl}
+                  onChange={e => setBiotimeUrl(e.target.value)}
+                  placeholder="http://192.168.1.201:8580"
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-black text-[#1E1314]"
+                />
               </div>
-              <ol className="space-y-1.5 text-xs font-bold text-[#2A1A1B] list-decimal pl-5 leading-relaxed">
-                <li>
-                  ফ্যাক্টরি বা হেড অফিস পিসিতে <a href="https://nodejs.org" target="_blank" rel="noreferrer" className="text-blue-600 underline">Node.js (v18+)</a> ইনস্টল থাকলে নিচের বাটন থেকে{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">zkteco-charu-bridge.mjs</code> ও{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">start-charu-bridge.bat</code> একই ফোল্ডারে ডাউনলোড করুন।
-                </li>
-                <li>
-                  ব্রিজটি চালু থাকলে এটি পোর্ট <code className="px-1 bg-slate-100">8580</code>-এ মেশিন থেকে ডাটা নিয়ে{' '}
-                  <strong>একই সাথে ২ জায়গায় পাঠায়</strong>: (১) আপনার <span className="text-blue-700">192.168.1.201</span> ZKTeco সফটওয়্যারে এবং (২) সরাসরি <strong>Supabase</strong>-এ।
-                </li>
-                <li>
-                  মেশিনের Settings-এ শুধু Server Address = এই পিসির IP ও Port = <strong>8580</strong> দিলেই চলবে, অথবা <code className="bg-slate-100 px-1">start-charu-bridge.bat</code> ডাবল-ক্লিক করে চালান।
-                </li>
-              </ol>
-            </div>
-
-            {/* Clear explanation of .env / secret */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 leading-relaxed">
-              <span className="font-black text-slate-900">💡 ঐচ্ছিক .env ও সিক্রেট ব্যাখ্যা:</span> ব্রিজ স্ক্রিপ্টটি কোনো ভার্সেল সার্ভার ছাড়াই সরাসরি আপনার প্রজেক্টের <code className="bg-white px-1 border rounded">.env</code> থেকে{' '}
-              <code>SUPABASE_URL</code> ও <code>SUPABASE_ANON_KEY</code> নিয়ে কাজ করে (স্ক্রিপ্টের ভেতরে আগে থেকেই দেওয়া আছে)। আর{' '}
-              <code>ZKTECO_BRIDGE_SECRET</code> হলো একটি ঐচ্ছিক পাসওয়ার্ড—যদি কেউ অজানা পিসি থেকে ফেক পাঞ্চ না পাঠাতে পারে তা আটকাতে চান, তখন <code className="bg-white px-1 border rounded">.env</code>-এ একটি গোপন কোড লিখতে পারেন; না লিখলেও সরাসরি কাজ করবে।
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
+                    BioTime Username
+                  </label>
+                  <input
+                    type="text"
+                    value={biotimeUser}
+                    onChange={e => setBiotimeUser(e.target.value)}
+                    placeholder="admin"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
+                    BioTime Password
+                  </label>
+                  <input
+                    type="password"
+                    value={biotimePass}
+                    onChange={e => setBiotimePass(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2A1A1B] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSyncBioTime}
+                    onChange={e => setAutoSyncBioTime(e.target.checked)}
+                    className="rounded border-gray-300 text-emerald-600"
+                  />
+                  <span>প্রতি ১ মিনিটে অটো-সিঙ্ক চালু রাখুন</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={biotimeSyncing}
+                  onClick={() => handleBioTimeSync(false)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${biotimeSyncing ? 'animate-spin' : ''}`} />
+                  <span>{biotimeSyncing ? 'সিঙ্ক হচ্ছে...' : 'সেভ ও এখনই সিঙ্ক করুন'}</span>
+                </button>
+              </div>
             </div>
           </div>
 

@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getEnv: (key) => ipcRenderer.sendSync('get-env', key),
   probeZktecoDevices: (devices) => ipcRenderer.invoke('zkteco:probe', devices),
   syncZktecoDevicesTcp: (devices) => ipcRenderer.invoke('zkteco:sync-tcp', devices),
+  syncBioTime: (opts) => ipcRenderer.invoke('zkteco:biotime-sync', opts),
 });

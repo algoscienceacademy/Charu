@@ -348,6 +348,210 @@ ipcMain.handle('zkteco:sync-tcp', async (_event, devicesList = []) => {
   return { ok: true, results: summary };
 });
 
+// Pull attendance transactions directly from ZKTeco BioTime Server (192.168.1.201:8580) into Supabase
+ipcMain.handle('zkteco:biotime-sync', async (_event, opts = {}) => {
+  const baseUrl = String(opts.biotimeUrl || process.env.BIOTIME_URL || 'http://192.168.1.201:8580').replace(/\/+$/, '');
+  const username = String(opts.username || process.env.BIOTIME_USER || '').trim();
+  const password = String(opts.password || process.env.BIOTIME_PASSWORD || '').trim();
+  const daysBack = Number(opts.daysBack || 3);
+
+  if (!username || !password) {
+    return { ok: false, error: 'BioTime username and password are required.' };
+  }
+
+  try {
+    // 1. Authenticate with BioTime (JWT first, fallback to Token)
+    let authHeader = '';
+    const jwtRes = await fetch(`${baseUrl}/jwt-api-token-auth/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (jwtRes.ok) {
+      const jwtData = await jwtRes.json();
+      if (jwtData?.token) authHeader = `JWT ${jwtData.token}`;
+    }
+    if (!authHeader) {
+      const tokRes = await fetch(`${baseUrl}/api-token-auth/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (tokRes.ok) {
+        const tokData = await tokRes.json();
+        if (tokData?.token) authHeader = `Token ${tokData.token}`;
+      }
+    }
+    if (!authHeader) {
+      return { ok: false, error: 'BioTime authentication failed. Check BioTime username/password.' };
+    }
+
+    const btHeaders = { Authorization: authHeader, 'Content-Type': 'application/json' };
+
+    // 2. Sync terminals status from BioTime (/iclock/api/terminals/)
+    try {
+      const termRes = await fetch(`${baseUrl}/iclock/api/terminals/?page_size=50`, { headers: btHeaders, signal: AbortSignal.timeout(6000) });
+      if (termRes.ok) {
+        const termJson = await termRes.json();
+        const terms = Array.isArray(termJson?.data) ? termJson.data : [];
+        for (const t of terms) {
+          const sn = String(t.sn || '').trim();
+          if (!sn) continue;
+          await sbRest(`zkteco_devices?serial_number=eq.${encodeURIComponent(sn)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              status: t.state === 1 || t.is_online ? 'online' : 'standby',
+              last_heartbeat_at: t.last_activity || new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }),
+          }).catch(() => {});
+        }
+      }
+    } catch {}
+
+    // 3. Preload employee directory map from Supabase
+    const empMap = new Map();
+    try {
+      const eRes = await sbRest('employees?select=emp_id,device_code,name_en,dept_id,section_id,data');
+      const empRows = await eRes.json();
+      if (Array.isArray(empRows)) {
+        for (const e of empRows) {
+          if (e.emp_id) empMap.set(String(e.emp_id).trim(), e);
+          if (e.device_code) empMap.set(String(e.device_code).trim(), e);
+        }
+      }
+    } catch {}
+
+    // 4. Fetch recent transactions from BioTime (/iclock/api/transactions/)
+    const startDate = new Date(Date.now() - daysBack * 86400000).toISOString().slice(0, 10) + ' 00:00:00';
+    let nextUrl = `${baseUrl}/iclock/api/transactions/?start_time=${encodeURIComponent(startDate)}&page_size=500`;
+    let totalPulled = 0;
+    let totalSynced = 0;
+    let pageCount = 0;
+
+    while (nextUrl && pageCount < 10) {
+      pageCount++;
+      const txRes = await fetch(nextUrl, { headers: btHeaders, signal: AbortSignal.timeout(10000) });
+      if (!txRes.ok) break;
+      const txJson = await txRes.json();
+      const rows = Array.isArray(txJson?.data) ? txJson.data : [];
+      totalPulled += rows.length;
+
+      for (const r of rows) {
+        const pin = String(r.emp_code || '').trim();
+        const rawTime = String(r.punch_time || '').trim();
+        const m = rawTime.match(/(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+        if (!pin || !m) continue;
+
+        const dateKey = m[1];
+        const timeHHMM = m[2];
+        const ts = rawTime.replace('T', ' ').slice(0, 19);
+        const sn = String(r.terminal_sn || 'ZK-BIOTIME').trim();
+        const statusCode = Number(r.punch_state) === 1 ? 1 : 0;
+        const verifyMode = String(r.verify_type_display || r.verify_type || 'Biometric');
+
+        const emp = empMap.get(pin) || null;
+        const resolvedEmpId = emp?.emp_id || pin;
+        const resolvedEmpName = emp?.name_en || [r.first_name, r.last_name].filter(Boolean).join(' ') || `Employee #${pin}`;
+        const resolvedDeptId = emp?.dept_id || 'casting';
+        const resolvedSectionId = emp?.section_id || 'line-1';
+        const shift = resolveShift(emp?.data?.schedule, dateKey, timeHHMM);
+        const shiftStartMin = toMinutes(shift.shiftStart) || 480;
+        const id = `zk-${sn}-${pin}-${ts.replace(/[^0-9]/g, '')}`;
+
+        await sbRest('biometric_logs', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates' },
+          body: JSON.stringify({
+            id,
+            emp_id: resolvedEmpId,
+            device_code: pin,
+            emp_name: resolvedEmpName,
+            dept_id: resolvedDeptId,
+            punch_time: ts,
+            date_key: dateKey,
+            verify_mode: verifyMode,
+            status_code: statusCode,
+            device_sn: sn,
+            source: 'ADMS_CLOUD_PUSH',
+          }),
+        });
+
+        const existingRes = await sbRest(`attendance_logs?select=*&emp_id=eq.${encodeURIComponent(resolvedEmpId)}&date_key=eq.${dateKey}&limit=1`);
+        const existing = await existingRes.json();
+        const punchMin = toMinutes(timeHHMM);
+        const lateMin = punchMin > shiftStartMin + 5 ? punchMin - shiftStartMin : 0;
+
+        if (!Array.isArray(existing) || existing.length === 0) {
+          await sbRest('attendance_logs', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates' },
+            body: JSON.stringify({
+              id: `att-${resolvedEmpId}-${dateKey}`,
+              emp_id: resolvedEmpId,
+              emp_name: resolvedEmpName,
+              dept_id: resolvedDeptId,
+              section_id: resolvedSectionId,
+              date_key: dateKey,
+              month: dateKey.slice(0, 7),
+              year: Number(dateKey.slice(0, 4)) || 2026,
+              shift_id: shift.shiftId,
+              shift_start: shift.shiftStart,
+              shift_end: shift.shiftEnd,
+              in_at: statusCode === 1 ? null : timeHHMM,
+              out_at: statusCode === 1 ? timeHHMM : null,
+              punch_count: 1,
+              worked_minutes: 0,
+              late_minutes: statusCode === 1 ? 0 : lateMin,
+              is_late: statusCode === 1 ? false : lateMin > 0,
+              early_out_minutes: 0,
+              ot_minutes: 0,
+              status: statusCode === 1 ? 'present' : lateMin > 0 ? 'late' : 'present',
+              adjusted: false,
+              manual_entry: false,
+              locked: false,
+            }),
+          });
+        } else {
+          const att = existing[0];
+          const inAt = att.in_at && toMinutes(att.in_at) <= punchMin ? att.in_at : (statusCode !== 1 ? timeHHMM : att.in_at);
+          const outAt =
+            att.out_at && toMinutes(att.out_at) >= punchMin
+              ? att.out_at
+              : timeHHMM !== inAt
+                ? timeHHMM
+                : att.out_at;
+          let workedMinutes = att.worked_minutes || 0;
+          let otMinutes = att.ot_minutes || 0;
+          if (inAt && outAt) {
+            const diff = toMinutes(outAt) - toMinutes(inAt);
+            workedMinutes = Math.max(workedMinutes, Math.max(0, diff - shift.breakMin));
+            otMinutes = Math.max(otMinutes, Math.max(0, workedMinutes - 480));
+          }
+          await sbRest(`attendance_logs?id=eq.${encodeURIComponent(att.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              in_at: inAt,
+              out_at: outAt,
+              worked_minutes: workedMinutes,
+              ot_minutes: otMinutes,
+            }),
+          });
+        }
+        totalSynced++;
+      }
+
+      nextUrl = txJson?.next || null;
+    }
+
+    return { ok: true, pulled: totalPulled, synced: totalSynced };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'BioTime sync failed' };
+  }
+});
+
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
