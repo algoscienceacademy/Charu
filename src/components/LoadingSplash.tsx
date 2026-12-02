@@ -77,8 +77,8 @@ export const LoadingSplash: React.FC<LoadingSplashProps> = ({
                   ? 'সাদা লোগো (সক্রিয়)'
                   : 'Pure White Logo'
                 : locale === 'bn'
-                ? 'লাল আইকন অ্যাকসেন্ট'
-                : 'Red Accent Icon'}
+                  ? 'লাল আইকন অ্যাকসেন্ট'
+                  : 'Red Accent Icon'}
             </button>
 
             <button
@@ -130,11 +130,10 @@ export const LoadingSplash: React.FC<LoadingSplashProps> = ({
             return (
               <span
                 key={idx}
-                className={`transition-all duration-300 rounded-full ${
-                  isActive
-                    ? 'w-9 h-2.5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.7)]'
-                    : 'w-2.5 h-2.5 bg-white/25'
-                }`}
+                className={`transition-all duration-300 rounded-full ${isActive
+                  ? 'w-9 h-2.5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.7)]'
+                  : 'w-2.5 h-2.5 bg-white/25'
+                  }`}
               />
             );
           })}

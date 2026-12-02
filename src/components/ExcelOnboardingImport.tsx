@@ -343,8 +343,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
             ? `সিলেক্ট করা সবগুলো (${skippedExisting} টি) Employee ID ইতিমধ্যেই ডাটাবেজে আছে! ডুপ্লিকেট এড়াতে সেগুলো স্কিপ করা হয়েছে।`
             : `All ${skippedExisting} selected Employee IDs already exist in the database and were skipped to prevent duplicates.`
           : locale === 'bn'
-          ? 'কমপক্ষে একজন কর্মী সিলেক্ট করুন।'
-          : 'Please select at least one row.'
+            ? 'কমপক্ষে একজন কর্মী সিলেক্ট করুন।'
+            : 'Please select at least one row.'
       );
       return;
     }
@@ -540,11 +540,10 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
             <button
               type="button"
               onClick={() => setActiveSheet('ALL')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer ${
-                activeSheet === 'ALL'
-                  ? 'bg-[#0D0D0D] text-amber-400 border-[#0D0D0D]'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer ${activeSheet === 'ALL'
+                ? 'bg-[#0D0D0D] text-amber-400 border-[#0D0D0D]'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
             >
               All Sheets ({rows.length})
             </button>
@@ -553,11 +552,10 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                 key={t.name}
                 type="button"
                 onClick={() => setActiveSheet(t.name)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer ${
-                  activeSheet === t.name
-                    ? 'bg-[#15803D] text-white border-[#15803D]'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border cursor-pointer ${activeSheet === t.name
+                  ? 'bg-[#15803D] text-white border-[#15803D]'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
               >
                 {t.name} ({t.count})
               </button>
@@ -581,11 +579,10 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyHighlighted(v => !v)}
-                className={`px-3 py-2 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
-                  onlyHighlighted
-                    ? 'bg-yellow-300 text-slate-950 border-yellow-500 shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-yellow-50'
-                }`}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${onlyHighlighted
+                  ? 'bg-yellow-300 text-slate-950 border-yellow-500 shadow-xs'
+                  : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-yellow-50'
+                  }`}
               >
                 <Highlighter className="w-3.5 h-3.5" />
                 <span>
