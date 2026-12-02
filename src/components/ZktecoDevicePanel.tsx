@@ -8,7 +8,7 @@
  *   - Device ID: 1 | TCP Port: 4370 | Serial: No Using (115200) | Mode: ADMS
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Cpu,
   Wifi,
@@ -29,7 +29,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Locale } from '../types';
-import { subscribeWithPollingFallback } from '../lib/supabase';
+import { supabase, subscribeWithPollingFallback } from '../lib/supabase';
 import {
   fetchZktecoDevices,
   upsertZktecoDevice,
@@ -45,6 +45,8 @@ import {
   ZktecoConnectedDevice,
   ZktecoNetworkDiagnosis,
   analyzeZktecoNetworkReadiness,
+  generateLocalBridgeScript,
+  generateWindowsBridgeBatScript,
 } from '../utils/zktecoProtocol';
 
 interface ZktecoStatusPayload {
@@ -87,6 +89,10 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     null
   );
   const [supabaseDevices, setSupabaseDevices] = useState<ZktecoDeviceRow[]>([]);
+  const formConfigRef = useRef<ZktecoDeviceConfig>(formConfig);
+  formConfigRef.current = formConfig;
+  const supabaseDevicesRef = useRef<ZktecoDeviceRow[]>(supabaseDevices);
+  supabaseDevicesRef.current = supabaseDevices;
   const [newTermIp, setNewTermIp] = useState('');
   const [newTermName, setNewTermName] = useState('');
   const [showAddTerminal, setShowAddTerminal] = useState(false);
@@ -108,20 +114,75 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const fetchStatus = useCallback(async (syncForm = false) => {
     try {
       const res = await fetch('/api/zkteco/status');
-      if (!res.ok) return;
-      const data: ZktecoStatusPayload = await res.json();
-      setStatusData(data);
-      if (syncForm && data.config) {
-        setFormConfig(prev => ({
-          ...prev,
-          ...data.config,
-        }));
-      }
-      if (onLivePunchesSynced && Array.isArray(data.livePunches)) {
-        onLivePunchesSynced(data.livePunches);
+      if (res.ok) {
+        const data: ZktecoStatusPayload = await res.json();
+        setStatusData(data);
+        if (syncForm && data.config) {
+          setFormConfig(prev => ({
+            ...prev,
+            ...data.config,
+          }));
+        }
+        if (onLivePunchesSynced && Array.isArray(data.livePunches)) {
+          onLivePunchesSynced(data.livePunches);
+        }
+        return;
       }
     } catch {
-      // ignore transient poll error (e.g. Electron standalone mode)
+      // Fallback to direct Supabase query when running in Electron / static mode
+    }
+
+    try {
+      const { data: punches } = await supabase
+        .from('biometric_logs')
+        .select('*')
+        .order('punch_time', { ascending: false })
+        .limit(50);
+
+      if (Array.isArray(punches)) {
+        const mapped: ZktecoLivePunch[] = punches.map((p: any) => ({
+          id: p.id,
+          sn: p.device_sn || 'ZK-FACTORY',
+          pin: p.device_code || p.emp_id,
+          punchTime: p.punch_time,
+          dateKey: p.date_key,
+          timeHHMM: p.punch_time ? String(p.punch_time).slice(11, 16) : '08:00',
+          statusCode: p.status_code || 0,
+          statusLabelEn: p.status_code === 1 ? 'Check-Out' : 'Check-In',
+          statusLabelBn: p.status_code === 1 ? 'চেক-আউট' : 'চেক-ইন',
+          verifyCode: p.verify_mode === 'Face' ? 15 : 1,
+          verifyLabelEn: p.verify_mode || 'Biometric',
+          verifyLabelBn: p.verify_mode || 'বায়োমেট্রিক',
+          workCode: '0',
+          source: p.source || 'ADMS_CLOUD_PUSH',
+          receivedAt: p.created_at || new Date().toISOString(),
+        }));
+        const currentCfg = formConfigRef.current;
+        const currentDevs = supabaseDevicesRef.current;
+        setStatusData(prev => ({
+          ok: true,
+          config: prev?.config || currentCfg,
+          diagnosis: analyzeZktecoNetworkReadiness(currentCfg),
+          cloudConnection: prev?.cloudConnection || {
+            baseUrl: 'https://charuhr.vercel.app',
+            domain: currentCfg.currentCloudServerAddress || '192.168.1.201',
+            httpsPort: currentCfg.currentCloudServerPort || 8580,
+            admsEndpoint: `http://${currentCfg.currentCloudServerAddress || '192.168.1.201'}:${currentCfg.currentCloudServerPort || 8580}/iclock/cdata`,
+            bridgeIngestEndpoint: '',
+            bridgeSecretConfigured: false,
+          },
+          hasOnlineDevice: currentDevs.some(d => d.status === 'online'),
+          connectedDevices: prev?.connectedDevices || [],
+          livePunches: mapped,
+          totalStoredPunches: mapped.length,
+          serverTime: new Date().toISOString(),
+        }));
+        if (onLivePunchesSynced) {
+          onLivePunchesSynced(mapped);
+        }
+      }
+    } catch {
+      // ignore offline error
     } finally {
       setLoading(false);
     }
@@ -154,6 +215,46 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     navigator.clipboard?.writeText(value);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const triggerTextDownload = (filename: string, content: string, mime = 'text/plain;charset=utf-8') => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadBridgeScript = () => {
+    const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+    const sbUrl = (eApi?.getEnv?.('VITE_SUPABASE_URL') || eApi?.getEnv?.('SUPABASE_URL') || (import.meta as any).env?.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co');
+    const sbKey = (eApi?.getEnv?.('VITE_SUPABASE_ANON_KEY') || eApi?.getEnv?.('SUPABASE_ANON_KEY') || (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT');
+    const upstreamIp = formConfig.currentCloudServerAddress || '192.168.1.201';
+    const scriptContent = generateLocalBridgeScript(
+      statusData?.cloudConnection?.baseUrl || 'https://charuhr.vercel.app',
+      formConfig,
+      {
+        url: sbUrl,
+        anonKey: sbKey,
+        upstreamZkUrl: `http://${upstreamIp}`,
+      }
+    );
+    triggerTextDownload('zkteco-charu-bridge.mjs', scriptContent, 'application/javascript;charset=utf-8');
+    setBannerMsg({
+      type: 'success',
+      text:
+        locale === 'bn'
+          ? 'zkteco-charu-bridge.mjs সফলভাবে ডাউনলোড হয়েছে! উইন্ডোজ পিসিতে চালাতে চাইলে .bat লঞ্চারটিও ডাউনলোড করে একই ফোল্ডারে রাখুন।'
+          : 'zkteco-charu-bridge.mjs downloaded! Download the .bat launcher into the same folder to run with one click.',
+    });
+  };
+
+  const handleDownloadBatLauncher = () => {
+    triggerTextDownload('start-charu-bridge.bat', generateWindowsBridgeBatScript(), 'text/plain;charset=utf-8');
   };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
@@ -203,22 +304,59 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           statusCode: 0,
         }),
       });
-      const data = await res.json();
-      if (data.ok) {
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok) {
+          setBannerMsg({
+            type: 'success',
+            text:
+              locale === 'bn'
+                ? `ADMS টেস্ট পাঞ্চ সফলভাবে রিসিভ হয়েছে! (PIN: #${testPin} → /iclock/cdata পার্সার সক্রিয়)`
+                : `ADMS test punch received successfully! (PIN: #${testPin} → /iclock/cdata parser active)`,
+          });
+          await fetchStatus(false);
+          return;
+        }
+      }
+      throw new Error('Fallback to Supabase');
+    } catch {
+      // Direct Supabase fallback (e.g. Electron standalone mode)
+      try {
+        const bdNow = new Date(Date.now() + 6 * 60 * 60 * 1000);
+        const dateKey = bdNow.toISOString().slice(0, 10);
+        const punchTime = bdNow.toISOString().replace('T', ' ').slice(0, 19);
+        const sn =
+          formConfig.serialNumber && formConfig.serialNumber !== 'AUTO-DETECT-ON-CONNECT'
+            ? formConfig.serialNumber
+            : 'ZK-DEV01-1921683205';
+        const cleanPin = testPin.trim() || '1001';
+        await supabase.from('biometric_logs').upsert({
+          id: `zk-test-${sn}-${cleanPin}-${Date.now()}`,
+          emp_id: cleanPin,
+          device_code: cleanPin,
+          emp_name: `Employee #${cleanPin}`,
+          dept_id: 'casting',
+          punch_time: punchTime,
+          date_key: dateKey,
+          verify_mode: testVerifyMode === 15 ? 'Face' : testVerifyMode === 4 ? 'RFID' : 'Biometric',
+          status_code: 0,
+          device_sn: sn,
+          source: 'ADMS_DIAGNOSTIC_TEST',
+        });
         setBannerMsg({
           type: 'success',
           text:
             locale === 'bn'
-              ? `ADMS টেস্ট পাঞ্চ সফলভাবে রিসিভ হয়েছে! (PIN: #${testPin} → /iclock/cdata পার্সার সক্রিয়)`
-              : `ADMS test punch received successfully! (PIN: #${testPin} → /iclock/cdata parser active)`,
+              ? `সুপাবেজে টেস্ট পাঞ্চ সফলভাবে সংরক্ষিত হয়েছে! (PIN: #${cleanPin})`
+              : `Test punch saved directly to Supabase! (PIN: #${cleanPin})`,
         });
         await fetchStatus(false);
+      } catch {
+        setBannerMsg({
+          type: 'error',
+          text: locale === 'bn' ? 'টেস্ট পাঞ্চ পাঠাতে ব্যর্থ হয়েছে।' : 'Failed to send test punch.',
+        });
       }
-    } catch {
-      setBannerMsg({
-        type: 'error',
-        text: locale === 'bn' ? 'টেস্ট পাঞ্চ পাঠাতে ব্যর্থ হয়েছে।' : 'Failed to send test punch.',
-      });
     } finally {
       setTesting(false);
     }
@@ -284,14 +422,14 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               <span>{locale === 'bn' ? 'স্ট্যাটাস রিফ্রেশ' : 'Refresh Status'}</span>
             </button>
 
-            <a
-              href="/api/zkteco/bridge-script"
-              download="zkteco-charu-bridge.mjs"
-              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E16] text-xs font-black flex items-center gap-2 shadow-md transition"
+            <button
+              type="button"
+              onClick={handleDownloadBridgeScript}
+              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E16] text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>{locale === 'bn' ? 'লোকাল পিসি ব্রিজ ডাউনলোড (.mjs)' : 'Download LAN Bridge (.mjs)'}</span>
-            </a>
+            </button>
           </div>
         </div>
 
@@ -342,13 +480,36 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               type="button"
               onClick={async () => {
                 setBannerMsg(null);
+                const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+                const fallbackDevs =
+                  supabaseDevices.length > 0
+                    ? supabaseDevices
+                    : [
+                        {
+                          id: 'default-form-device',
+                          deviceName: formConfig.deviceName,
+                          ipAddress: formConfig.ipAddress,
+                          tcpPort: formConfig.tcpPort || 4370,
+                          serialNumber: formConfig.serialNumber,
+                        },
+                      ];
                 try {
-                  const res = await fetch('/api/zkteco/probe-devices', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.ok && Array.isArray(data.results)) {
-                    const summary = data.results
-                      .map((r: any) => `${r.ipAddress}:${r.tcpPort} → ${r.reachable ? `ONLINE (${r.latencyMs}ms)` : r.error || 'Unreachable'}`)
-                      .join(' | ');
+                  let data: any;
+                  if (eApi?.probeZktecoDevices) {
+                    data = await eApi.probeZktecoDevices(fallbackDevs);
+                  } else {
+                    const res = await fetch('/api/zkteco/probe-devices', { method: 'POST' });
+                    data = await res.json();
+                  }
+                  if (data?.ok && Array.isArray(data.results)) {
+                    const summary =
+                      data.results.length > 0
+                        ? data.results
+                            .map((r: any) => `${r.ipAddress}:${r.tcpPort} → ${r.reachable ? `ONLINE (${r.latencyMs}ms)` : r.error || 'Unreachable'}`)
+                            .join(' | ')
+                        : locale === 'bn'
+                          ? 'কোনো ডিভাইস রেজিস্ট্রি করা নেই। নিচে "নতুন টার্মিনাল যোগ" থেকে মেশিনের আইপি যোগ করুন।'
+                          : 'No devices registered. Click "Add Terminal" to add your machine IP.';
                     setBannerMsg({
                       type: data.results.some((r: any) => r.reachable) ? 'success' : 'error',
                       text: summary,
@@ -356,10 +517,13 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
                     loadSupabaseDevices();
                   }
                 } catch {
-                  setBannerMsg({ type: 'error', text: 'Failed to probe LAN devices.' });
+                  setBannerMsg({
+                    type: 'error',
+                    text: locale === 'bn' ? 'LAN ডিভাইস পিং করতে ব্যর্থ হয়েছে।' : 'Failed to probe LAN devices.',
+                  });
                 }
               }}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Wifi className="w-3.5 h-3.5" />
               <span>{locale === 'bn' ? 'TCP 4370 পিং চেক' : 'Probe TCP 4370'}</span>
@@ -368,29 +532,52 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               type="button"
               onClick={async () => {
                 setBannerMsg(null);
+                const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
+                const fallbackDevs =
+                  supabaseDevices.length > 0
+                    ? supabaseDevices
+                    : [
+                        {
+                          id: 'default-form-device',
+                          deviceName: formConfig.deviceName,
+                          ipAddress: formConfig.ipAddress,
+                          tcpPort: formConfig.tcpPort || 4370,
+                          serialNumber: formConfig.serialNumber,
+                        },
+                      ];
                 try {
-                  const res = await fetch('/api/zkteco/sync-tcp', { method: 'POST' });
-                  const data = await res.json();
-                  if (data.ok && Array.isArray(data.results)) {
+                  let data: any;
+                  if (eApi?.syncZktecoDevicesTcp) {
+                    data = await eApi.syncZktecoDevicesTcp(fallbackDevs);
+                  } else {
+                    const res = await fetch('/api/zkteco/sync-tcp', { method: 'POST' });
+                    data = await res.json();
+                  }
+                  if (data?.ok && Array.isArray(data.results)) {
                     const summary = data.results
                       .map((r: any) =>
                         r.reachable
-                          ? `${r.ip}: ${r.pulled} read, ${r.added} new`
-                          : `${r.ip}: unreachable`
+                          ? `${r.ip}: ${r.pulled} read, ${r.added} synced to Supabase`
+                          : `${r.ip}: unreachable (${r.error || 'timeout'})`
                       )
                       .join(' | ');
                     setBannerMsg({
                       type: data.results.some((r: any) => r.reachable) ? 'success' : 'error',
-                      text: summary || 'Sync complete',
+                      text: summary || (locale === 'bn' ? 'সিঙ্ক সম্পন্ন হয়েছে' : 'Sync complete'),
                     });
                     fetchStatus(false);
                     loadSupabaseDevices();
+                  } else if (data?.error) {
+                    setBannerMsg({ type: 'error', text: data.error });
                   }
                 } catch {
-                  setBannerMsg({ type: 'error', text: 'TCP 4370 sync failed.' });
+                  setBannerMsg({
+                    type: 'error',
+                    text: locale === 'bn' ? 'TCP 4370 সিঙ্ক ব্যর্থ হয়েছে। অফিস নেটওয়ার্ক (LAN) চেক করুন।' : 'TCP 4370 sync failed.',
+                  });
                 }
               }}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{locale === 'bn' ? 'পাঞ্চ সিঙ্ক (4370)' : 'Sync Punches (4370)'}</span>
@@ -541,32 +728,37 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
 
       {/* 2 CONNECTION METHODS SIDE BY SIDE */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* METHOD 1: DIRECT CLOUD ADMS (ZERO PC NEEDED) */}
+        {/* METHOD 1: DIRECT CLOUD ADMS (ONLY IF NOT USING 192.168.1.201 ZKTeco SOFTWARE) */}
         <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-[#EC1C24] text-white flex items-center justify-center font-black">
+              <div className="w-10 h-10 rounded-xl bg-slate-700 text-white flex items-center justify-center font-black">
                 ১
               </div>
               <div>
                 <h3 className="text-base font-black text-[#1E1314]">
                   {locale === 'bn'
-                    ? 'পদ্ধতি ১: সরাসরি মেশিন থেকে ক্লাউড ADMS (কোনো পিসি লাগবে না)'
-                    : 'Method 1: Direct Machine-to-Cloud ADMS (Zero PC Needed)'}
+                    ? 'পদ্ধতি ১: সরাসরি ক্লাউড ADMS (শুধু ওয়েব মোডের জন্য)'
+                    : 'Method 1: Direct Cloud ADMS (Web Domain Mode)'}
                 </h3>
                 <p className="text-xs font-bold text-[#5E4D4E]">
                   {locale === 'bn'
-                    ? 'আপনার ZKTeco মেশিনের স্ক্রিনে নিচের ৪টি মান বসালেই সরাসরি হাজিরা আসবে'
-                    : 'Enter these exact 4 settings on your ZKTeco device screen'}
+                    ? 'মেশিনে পাবলিক ডোমেইন দিলে অভ্যন্তরীণ 192.168.1.201 সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হবে'
+                    : 'Note: Changing Cloud Server Address disconnects internal 192.168.1.201 ZKTeco server'}
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
-              সুপারিশকৃত
+            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-black shrink-0">
+              সতর্কতা
             </span>
           </div>
 
-          <div className="space-y-3 text-sm">
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+            ⚠️ আপনার হেড অফিসের বিল্ট-ইন ZKTeco সফটওয়্যার (192.168.1.201) চালু রাখতে চাইলে পদ্ধতি ১ ব্যবহার করবেন না—ডানপাশের{' '}
+            <span className="underline">পদ্ধতি ২ (সুপারিশকৃত)</span> অনুসরণ করুন।
+          </div>
+
+          <div className="space-y-3 text-sm opacity-90">
             <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-bold text-[#5E4D4E]">
@@ -593,10 +785,10 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#FFF8F1] border-2 border-amber-300 flex items-center justify-between gap-2">
+            <div className="p-3.5 rounded-2xl bg-[#FFF8F1] border border-amber-300 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-amber-900">
-                  ৩. Cloud Server Settings → Server Address (Domain)
+                  ৩. Cloud Server Settings → Server Address
                 </div>
                 <div className="text-sm font-black text-[#1E1314] mt-0.5 break-all">
                   {detectedDomain}
@@ -612,20 +804,6 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-bold text-[#5E4D4E]">
-                  ৪. Cloud Server Settings → Server Port
-                </div>
-                <div className="text-sm font-black text-[#EC1C24] mt-0.5">
-                  HTTPS Port 443 <span className="text-xs font-bold text-emerald-700">(ডোমেইন ও HTTPS: ON থাকলে মেশিন স্বয়ংক্রিয়ভাবে ৪৪৩ পোর্ট নেয়, আলাদা লিখতে হয় না)</span>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">
-                Auto 443
-              </span>
-            </div>
-
             <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 text-xs font-mono break-all flex items-center justify-between gap-2">
               <span>ADMS Push Endpoint: {admsEndpoint}</span>
               <button
@@ -639,67 +817,91 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           </div>
         </div>
 
-        {/* METHOD 2: LOCAL FACTORY PC BRIDGE (IF FIRMWARE ONLY SUPPORTS PLAIN HTTP) */}
-        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm flex flex-col justify-between space-y-4">
+        {/* METHOD 2: FACTORY NETWORK BRIDGE & TCP 4370 SYNC (KEEPS 192.168.1.201 ALIVE!) */}
+        <div className="bg-white rounded-3xl border-2 border-emerald-500/60 p-6 shadow-md flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black">
                   ২
                 </div>
                 <div>
                   <h3 className="text-base font-black text-[#1E1314]">
                     {locale === 'bn'
-                      ? 'পদ্ধতি ২: ফ্যাক্টরি পিসি লোকাল ব্রিজ (যদি মেশিনে HTTPS কাজ না করে)'
-                      : 'Method 2: Factory PC Local LAN Bridge (HTTP Fallback)'}
+                      ? 'পদ্ধতি ২: ফ্যাক্টরি ল্যান ব্রিজ ও ৪৩৭০ সিঙ্ক (192.168.1.201 অক্ষত রেখে)'
+                      : 'Method 2: Factory LAN Bridge & TCP 4370 (Keeps 192.168.1.201 Connected)'}
                   </h3>
                   <p className="text-xs font-bold text-[#5E4D4E]">
                     {locale === 'bn'
-                      ? 'পুরনো ফার্মওয়্যারে TLS 1.3 সাপোর্ট না করলে 192.168.3.x নেটওয়ার্কের যেকোনো পিসিতে চালান'
-                      : 'Run on any PC in 192.168.3.x if device firmware rejects Cloud HTTPS'}
+                      ? 'ZKTeco সফটওয়্যার (এমপ্লয়ি/ফিঙ্গার সিঙ্ক) চালু রেখেই সরাসরি Supabase এ হাজিরা আনুন'
+                      : 'Keep built-in ZKTeco employee/fingerprint sync active while syncing directly to Supabase'}
                   </p>
                 </div>
               </div>
-              <Server className="w-5 h-5 text-blue-600 shrink-0" />
-            </div>
-
-            <ol className="space-y-2.5 text-xs sm:text-sm font-bold text-[#2A1A1B] list-decimal pl-5">
-              <li>
-                ফ্যাক্টরির যেকোনো Windows/Linux পিসিতে (যেটি <span className="text-[#EC1C24]">192.168.3.x</span> রাউটারে কানেক্টেড) নিচের বাটন থেকে{' '}
-                <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">zkteco-charu-bridge.mjs</code> ডাউনলোড করুন।
-              </li>
-              <li>
-                পিসির কমান্ড প্রম্পটে <code className="px-1.5 py-0.5 rounded bg-slate-100">ipconfig</code> লিখে পিসির আইপি দেখুন (যেমন:{' '}
-                <span className="text-blue-700">192.168.3.100</span>)।
-              </li>
-              <li>
-                ZKTeco মেশিনের <span className="text-[#EC1C24]">Cloud Server Settings</span>-এ গিয়ে{' '}
-                <strong>Enable Domain Name = OFF</strong>, <strong>Server Address = ঐ পিসির আইপি (192.168.3.100)</strong> এবং{' '}
-                <strong>Server Port = 8580</strong> দিন।
-              </li>
-              <li>
-                পিসিতে <code className="px-2 py-0.5 rounded bg-slate-900 text-amber-300">node zkteco-charu-bridge.mjs</code> রান করলেই প্রতিটি ফিঙ্গার/ফেস পাঞ্চ রিয়েল-টাইমে এই সফটওয়্যারে চলে আসবে!
-              </li>
-            </ol>
-          </div>
-
-          <div className="pt-3 border-t border-[#EDE4DC] flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs font-bold text-[#5E4D4E] flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>
-                {statusData?.cloudConnection?.bridgeSecretConfigured
-                  ? 'ZKTECO_BRIDGE_SECRET সক্রিয় (সুরক্ষিত)'
-                  : 'সরাসরি রেডি (ঐচ্ছিক সিক্রেট .env এ দেওয়া যাবে)'}
+              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black shrink-0">
+                ফ্যাক্টরির জন্য সুপারিশকৃত
               </span>
             </div>
-            <a
-              href="/api/zkteco/bridge-script"
-              download="zkteco-charu-bridge.mjs"
-              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black flex items-center gap-2 shadow-sm transition"
+
+            {/* Option A: Built-in Electron TCP 4370 Sync (Zero machine changes!) */}
+            <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
+              <div className="text-xs font-black text-emerald-900">
+                ✅ উপায় (ক) — মেশিনে কোনো সেটিং না বদলে সরাসরি Electron অ্যাপ থেকে সিঙ্ক:
+              </div>
+              <p className="text-xs font-semibold text-emerald-950/90 leading-relaxed">
+                আপনার ৩টি মেশিনের Cloud Server IP <code className="px-1 bg-white rounded border">192.168.1.201</code> যেমন আছে তেমনই রাখুন (যাতে বিল্ট-ইন ZKTeco সফটওয়্যার থেকে নাম/আইডি ও ফিঙ্গার সিঙ্ক আগের মতোই কাজ করে)।
+                অফিস পিসিতে এই <strong>Electron ডেস্কটপ অ্যাপ</strong> খুলে উপরে থাকা{' '}
+                <span className="font-black text-emerald-700">"TCP 4370 পিং চেক"</span> ও{' '}
+                <span className="font-black text-blue-700">"পাঞ্চ সিঙ্ক (4370)"</span> বাটনে চাপলেই ৩টি মেশিন থেকে সরাসরি সুপাবেজে ডাটা চলে আসবে!
+              </p>
+            </div>
+
+            {/* Option B: Dual-Relay Local PC Bridge */}
+            <div className="space-y-2">
+              <div className="text-xs font-black text-[#1E1314]">
+                🔁 উপায় (খ) — Dual-Relay ব্রিজ স্ক্রিপ্ট (ZKTeco সফটওয়্যার + Supabase একসাথে):
+              </div>
+              <ol className="space-y-1.5 text-xs font-bold text-[#2A1A1B] list-decimal pl-5 leading-relaxed">
+                <li>
+                  ফ্যাক্টরি বা হেড অফিস পিসিতে <a href="https://nodejs.org" target="_blank" rel="noreferrer" className="text-blue-600 underline">Node.js (v18+)</a> ইনস্টল থাকলে নিচের বাটন থেকে{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">zkteco-charu-bridge.mjs</code> ও{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">start-charu-bridge.bat</code> একই ফোল্ডারে ডাউনলোড করুন।
+                </li>
+                <li>
+                  ব্রিজটি চালু থাকলে এটি পোর্ট <code className="px-1 bg-slate-100">8580</code>-এ মেশিন থেকে ডাটা নিয়ে{' '}
+                  <strong>একই সাথে ২ জায়গায় পাঠায়</strong>: (১) আপনার <span className="text-blue-700">192.168.1.201</span> ZKTeco সফটওয়্যারে এবং (২) সরাসরি <strong>Supabase</strong>-এ।
+                </li>
+                <li>
+                  মেশিনের Settings-এ শুধু Server Address = এই পিসির IP ও Port = <strong>8580</strong> দিলেই চলবে, অথবা <code className="bg-slate-100 px-1">start-charu-bridge.bat</code> ডাবল-ক্লিক করে চালান।
+                </li>
+              </ol>
+            </div>
+
+            {/* Clear explanation of .env / secret */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 leading-relaxed">
+              <span className="font-black text-slate-900">💡 ঐচ্ছিক .env ও সিক্রেট ব্যাখ্যা:</span> ব্রিজ স্ক্রিপ্টটি কোনো ভার্সেল সার্ভার ছাড়াই সরাসরি আপনার প্রজেক্টের <code className="bg-white px-1 border rounded">.env</code> থেকে{' '}
+              <code>SUPABASE_URL</code> ও <code>SUPABASE_ANON_KEY</code> নিয়ে কাজ করে (স্ক্রিপ্টের ভেতরে আগে থেকেই দেওয়া আছে)। আর{' '}
+              <code>ZKTECO_BRIDGE_SECRET</code> হলো একটি ঐচ্ছিক পাসওয়ার্ড—যদি কেউ অজানা পিসি থেকে ফেক পাঞ্চ না পাঠাতে পারে তা আটকাতে চান, তখন <code className="bg-white px-1 border rounded">.env</code>-এ একটি গোপন কোড লিখতে পারেন; না লিখলেও সরাসরি কাজ করবে।
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#EDE4DC] flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadBatLauncher}
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>উইন্ডোজ .bat ডাউনলোড</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadBridgeScript}
+              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>ব্রিজ স্ক্রিপ্ট ডাউনলোড করুন</span>
-            </a>
+              <span>ব্রিজ স্ক্রিপ্ট ডাউনলোড (.mjs)</span>
+            </button>
           </div>
         </div>
       </div>

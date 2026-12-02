@@ -5,4 +5,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
   appVersion: '1.0.0',
   getEnv: (key) => ipcRenderer.sendSync('get-env', key),
+  probeZktecoDevices: (devices) => ipcRenderer.invoke('zkteco:probe', devices),
+  syncZktecoDevicesTcp: (devices) => ipcRenderer.invoke('zkteco:sync-tcp', devices),
 });
