@@ -1083,3 +1083,22 @@ export async function deleteZktecoDevice(id: string) {
   const { error } = await supabase.from('zkteco_devices').delete().eq('id', id);
   if (error) throw error;
 }
+
+export async function fetchZktecoStateConfig(): Promise<Record<string, any> | null> {
+  const { data, error } = await supabase
+    .from('zkteco_state')
+    .select('config')
+    .eq('id', 'default')
+    .maybeSingle();
+  if (error || !data?.config) return null;
+  return data.config as Record<string, any>;
+}
+
+export async function saveZktecoStateConfig(config: Record<string, any>) {
+  const { error } = await supabase.from('zkteco_state').upsert({
+    id: 'default',
+    config,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+}

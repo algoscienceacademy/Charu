@@ -15,7 +15,7 @@ const DEFAULT_CONFIG = {
   baudrate: 115200,
   serverMode: 'ADMS',
   enableDomainName: true,
-  currentCloudServerAddress: 'charuhr.vercel.app',
+  currentCloudServerAddress: '192.168.1.201',
   currentCloudServerPort: 443,
   timezoneOffsetHours: 6,
 };
@@ -38,13 +38,19 @@ export default async function handler(req: any, res: any) {
       Authorization: `Bearer ${SUPABASE_KEY}`,
     };
 
-    const [devsRes, punchRes] = await Promise.all([
+    const [devsRes, punchRes, stateRes] = await Promise.all([
       fetch(`${SUPABASE_URL}/rest/v1/zkteco_devices?select=*&order=last_heartbeat_at.desc`, { headers }),
       fetch(`${SUPABASE_URL}/rest/v1/biometric_logs?select=*&order=punch_time.desc&limit=50`, { headers }),
+      fetch(`${SUPABASE_URL}/rest/v1/zkteco_state?id=eq.default&select=config`, { headers }),
     ]);
 
     const devices = devsRes.ok ? await devsRes.json() : [];
     const punches = punchRes.ok ? await punchRes.json() : [];
+    const states = stateRes.ok ? await stateRes.json() : [];
+    const effectiveConfig = {
+      ...DEFAULT_CONFIG,
+      ...(Array.isArray(states) && states[0]?.config ? states[0].config : {}),
+    };
 
     const connectedDevices = (Array.isArray(devices) ? devices : []).map(d => ({
       sn: d.serial_number,
@@ -53,7 +59,7 @@ export default async function handler(req: any, res: any) {
       lastHeartbeatAt: d.last_heartbeat_at || d.updated_at || new Date().toISOString(),
       totalPunchesReceived: d.total_punches || 0,
       protocol: d.protocol || 'ADMS PUSH',
-      serverAddressSeenByDevice: d.cloud_server_address || 'charuhr.vercel.app',
+      serverAddressSeenByDevice: d.cloud_server_address || effectiveConfig.currentCloudServerAddress || '192.168.1.201',
     }));
 
     const livePunches = (Array.isArray(punches) ? punches : []).map(p => ({
@@ -81,10 +87,10 @@ export default async function handler(req: any, res: any) {
 
     return res.status(200).json({
       ok: true,
-      config: DEFAULT_CONFIG,
+      config: effectiveConfig,
       diagnosis: {
         deviceSubnetPrefix: '192.168.3.x',
-        configuredServerSubnetPrefix: 'charuhr.vercel.app',
+        configuredServerSubnetPrefix: effectiveConfig.currentCloudServerAddress || '192.168.1.201',
         hasSubnetMismatch: false,
         hasInternetDns: true,
         supportsAdmsCloudPush: true,
@@ -112,7 +118,7 @@ export default async function handler(req: any, res: any) {
       config: DEFAULT_CONFIG,
       diagnosis: {
         deviceSubnetPrefix: '192.168.3.x',
-        configuredServerSubnetPrefix: 'charuhr.vercel.app',
+        configuredServerSubnetPrefix: '192.168.1.x',
         hasSubnetMismatch: false,
         hasInternetDns: true,
         supportsAdmsCloudPush: true,

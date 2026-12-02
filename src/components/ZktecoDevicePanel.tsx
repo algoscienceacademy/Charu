@@ -34,6 +34,8 @@ import {
   fetchZktecoDevices,
   upsertZktecoDevice,
   deleteZktecoDevice,
+  fetchZktecoStateConfig,
+  saveZktecoStateConfig,
   ZktecoDeviceRow,
 } from '../services/supabaseService';
 import {
@@ -90,8 +92,17 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [showAddTerminal, setShowAddTerminal] = useState(false);
 
   const loadSupabaseDevices = useCallback(async () => {
-    const list = await fetchZktecoDevices();
+    const [list, savedCfg] = await Promise.all([
+      fetchZktecoDevices(),
+      fetchZktecoStateConfig().catch(() => null),
+    ]);
     setSupabaseDevices(list);
+    if (savedCfg) {
+      setFormConfig(prev => ({
+        ...prev,
+        ...savedCfg,
+      }));
+    }
   }, []);
 
   const fetchStatus = useCallback(async (syncForm = false) => {
@@ -101,13 +112,16 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
       const data: ZktecoStatusPayload = await res.json();
       setStatusData(data);
       if (syncForm && data.config) {
-        setFormConfig(data.config);
+        setFormConfig(prev => ({
+          ...prev,
+          ...data.config,
+        }));
       }
       if (onLivePunchesSynced && Array.isArray(data.livePunches)) {
         onLivePunchesSynced(data.livePunches);
       }
     } catch {
-      // ignore transient poll error
+      // ignore transient poll error (e.g. Electron standalone mode)
     } finally {
       setLoading(false);
     }
@@ -147,31 +161,29 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     setSaving(true);
     setBannerMsg(null);
     try {
-      const res = await fetch('/api/zkteco/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formConfig),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        setBannerMsg({
-          type: 'success',
-          text:
-            locale === 'bn'
-              ? 'জেডকেটেকো মেশিনের আইপি ও কনফিগারেশন সফলভাবে সার্ভারে সংরক্ষিত হয়েছে।'
-              : 'ZKTeco device IP and configuration saved on the server.',
+      await saveZktecoStateConfig(formConfig as Record<string, any>);
+      // Also update Express/Node server state when available
+      try {
+        await fetch('/api/zkteco/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(formConfig),
         });
-        await fetchStatus(true);
-      } else {
-        setBannerMsg({
-          type: 'error',
-          text: data.error || 'Failed to save configuration.',
-        });
+      } catch {
+        // Ignore when running standalone without Express server (e.g. Electron)
       }
+      setBannerMsg({
+        type: 'success',
+        text:
+          locale === 'bn'
+            ? 'জেডকেটেকো মেশিনের আইপি ও কনফিগারেশন সফলভাবে সুপাবেজে সংরক্ষিত হয়েছে।'
+            : 'ZKTeco device IP and configuration saved to Supabase.',
+      });
+      await fetchStatus(false);
     } catch {
       setBannerMsg({
         type: 'error',
-        text: locale === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে।' : 'Server connection error.',
+        text: locale === 'bn' ? 'সুপাবেজের সাথে সংযোগে সমস্যা হয়েছে।' : 'Failed to save configuration to Supabase.',
       });
     } finally {
       setSaving(false);
@@ -212,11 +224,20 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     }
   };
 
+  const hostFromWindow =
+    typeof window !== 'undefined' && window.location.protocol !== 'file:' && window.location.host
+      ? window.location.host
+      : '';
   const detectedDomain =
     statusData?.cloudConnection?.domain ||
-    (typeof window !== 'undefined' ? window.location.host : 'charuhr.vercel.app');
+    hostFromWindow ||
+    formConfig.currentCloudServerAddress ||
+    '192.168.1.201';
   const admsEndpoint =
-    statusData?.cloudConnection?.admsEndpoint || `https://${detectedDomain}/iclock/cdata`;
+    statusData?.cloudConnection?.admsEndpoint ||
+    (hostFromWindow && typeof window !== 'undefined'
+      ? `${window.location.origin}/iclock/cdata`
+      : `http://${detectedDomain}:${formConfig.currentCloudServerPort || 8580}/iclock/cdata`);
   const diagnosis = statusData?.diagnosis || analyzeZktecoNetworkReadiness(formConfig);
   const livePunches = statusData?.livePunches || [];
   const connectedDevices = statusData?.connectedDevices || [];
@@ -418,8 +439,8 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
                   tcpPort: 4370,
                   httpsEnabled: true,
                   serverMode: 'ADMS',
-                  cloudServerAddress: 'charuhr.vercel.app',
-                  cloudServerPort: 443,
+                  cloudServerAddress: formConfig.currentCloudServerAddress || '192.168.1.201',
+                  cloudServerPort: formConfig.currentCloudServerPort || 8580,
                   protocol: 'T&A PUSH',
                   status: 'standby',
                   lastHeartbeatAt: null,

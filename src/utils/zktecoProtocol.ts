@@ -83,7 +83,7 @@ export const DEFAULT_USER_ZKTECO_CONFIG: ZktecoDeviceConfig = {
   baudrate: 115200,
   serverMode: 'ADMS',
   enableDomainName: true,
-  currentCloudServerAddress: 'charuhr.vercel.app',
+  currentCloudServerAddress: '192.168.1.201',
   currentCloudServerPort: 443,
   timezoneOffsetHours: 6, // Asia/Dhaka (UTC+6)
 };

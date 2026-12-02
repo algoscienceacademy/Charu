@@ -774,11 +774,14 @@ test('ZKTeco ADMS Protocol: Hardware Config, Subnet Mismatch Detection, ATTLOG P
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.deviceId, 1);
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.tcpPort, 4370);
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.serverMode, 'ADMS');
-  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerAddress, 'charuhr.vercel.app');
+  assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerAddress, '192.168.1.201');
   assert.equal(DEFAULT_USER_ZKTECO_CONFIG.currentCloudServerPort, 443);
 
   // 2. Subnet mismatch diagnostic: cloud domain has no subnet mismatch
-  const diagCloud = analyzeZktecoNetworkReadiness(DEFAULT_USER_ZKTECO_CONFIG);
+  const diagCloud = analyzeZktecoNetworkReadiness({
+    ...DEFAULT_USER_ZKTECO_CONFIG,
+    currentCloudServerAddress: 'charuhr.vercel.app',
+  });
   assert.equal(diagCloud.hasSubnetMismatch, false);
   assert.equal(diagCloud.hasInternetDns, true);
   assert.equal(diagCloud.supportsAdmsCloudPush, true);
