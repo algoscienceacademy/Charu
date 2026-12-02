@@ -199,9 +199,12 @@ export const CHARU_FACTORY_SECTIONS: FactorySection[] = [
  * Resolve any raw section/department name or uploaded Excel sheet name
  * to the canonical official FactorySection.
  */
-export function resolveOfficialSection(raw?: string | null): FactorySection {
-  const clean = (raw || '').replace(/^Department\s*:\s*/i, '').trim().toLowerCase();
-  if (!clean) return CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
+export function findOfficialSection(raw?: string | null): FactorySection | null {
+  const clean = (raw || '')
+    .replace(/^(?:Department|Dept|Section)(?:\s*Name)?\s*:\s*/i, '')
+    .trim()
+    .toLowerCase();
+  if (!clean) return null;
 
   const exact = CHARU_FACTORY_SECTIONS.find(
     s =>
@@ -212,13 +215,20 @@ export function resolveOfficialSection(raw?: string | null): FactorySection {
   );
   if (exact) return exact;
 
+  const words = new Set(clean.split(/[^a-z0-9]+/).filter(Boolean));
   const partial = CHARU_FACTORY_SECTIONS.find(
     s =>
-      s.nameEn.toLowerCase().includes(clean) ||
+      (clean.length >= 3 && s.nameEn.toLowerCase().includes(clean)) ||
       clean.includes(s.nameEn.toLowerCase()) ||
-      (s.aliases || []).some(a => clean.includes(a) || a.includes(clean))
+      (s.aliases || []).some(
+        a => (a.length >= 4 && clean.includes(a)) || (clean.length >= 3 && a.includes(clean)) || words.has(a)
+      )
   );
-  return partial || CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
+  return partial || null;
+}
+
+export function resolveOfficialSection(raw?: string | null): FactorySection {
+  return findOfficialSection(raw) || CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
 }
 
 /**

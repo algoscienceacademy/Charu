@@ -487,6 +487,7 @@ export async function upsertEmployeesBatch(emps: Employee[]) {
     }
   }
   const uniqueList = Array.from(uniqueMap.values());
+  if (uniqueList.length === 0) return;
   const now = new Date().toISOString();
   const CHUNK_SIZE = 200;
 
@@ -744,6 +745,7 @@ export async function upsertLeaveBalancesBatch(balances: LeaveBalance[]) {
     }
   }
   const uniqueList = Array.from(uniqueMap.values());
+  if (uniqueList.length === 0) return;
   const CHUNK_SIZE = 200;
   for (let i = 0; i < uniqueList.length; i += CHUNK_SIZE) {
     const chunk = uniqueList.slice(i, i + CHUNK_SIZE).map(bal => ({

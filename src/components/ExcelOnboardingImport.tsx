@@ -4,13 +4,13 @@
  *
  * Charu Ceramic Industries Ltd — Excel Onboarding Importer ("Punch ok.xlsx" format)
  * Features:
- * - Parses multi-sheet Excel workbooks (.xlsx / .xls) grouped by Department/Sheet
- * - Detects ALL columns: SL NO, Register SL No, ID, Name, Designation, Joining, Tenure,
+ * - Parses multi-sheet Excel workbooks (.xlsx / .xls) grouped by Department/Sheet or Section/Department columns
+ * - Detects ALL columns: SL NO, Register SL No, ID, Name, Designation, Section, Department, Joining, Tenure,
  *   Confirm Date, DOB, Age, Confirm Status, Mobile NO, Blood Group, District, Remarks, Education, NID, BC
  * - Detects Excel cell & row fill colors (highlights) so highlighted rows/cells can be viewed & filtered
- * - Maps District to 64 Bangladesh Districts & Sheet/Department to official Charu Factory Sections
+ * - Maps District to 64 Bangladesh Districts & Section/Department to official Charu Factory Sections (or custom names)
  * - "Auto-Fill CV Form" per row to populate CharuCvOnboardingForm text boxes
- * - "Bulk Import Selected / Sheet" to create/update employees directly in Supabase
+ * - "Bulk Import / Update" to add new employees AND re-update existing employees by unique ID (Section, Department, Designation, etc.) while preserving photos, salary, schedule & leave balances
  */
 
 import React, { useMemo, useRef, useState } from 'react';
@@ -25,9 +25,10 @@ import {
   Users,
   Fingerprint,
   Highlighter,
+  RefreshCw,
 } from 'lucide-react';
 import { Employee, LeaveBalance, Locale } from '../types';
-import { CHARU_FACTORY_SECTIONS, resolveOfficialSection } from '../data/charuSectionsData';
+import { CHARU_FACTORY_SECTIONS, findOfficialSection } from '../data/charuSectionsData';
 import { BANGLADESH_DISTRICTS } from '../data/districts';
 
 export interface ImportedExcelEmployee {
@@ -36,21 +37,28 @@ export interface ImportedExcelEmployee {
   departmentRaw: string;
   mappedSection: string;
   mappedSectionId: string;
+  mappedDeptName: string;
+  mappedDeptId: string;
   slNo: string;
   regSlNo: string;
   empId: string;
   deviceCode: string;
   nameEn: string;
   designation: string;
+  hasDesignation: boolean;
   joinDate: string;
+  hasExplicitJoinDate: boolean;
   tenure: string;
   confirmDate: string | null;
   dob: string;
+  hasExplicitDob: boolean;
   age: string;
   confirmStatus: string;
   phone: string;
   bloodGroup: string;
+  hasExplicitBlood: boolean;
   districtRaw: string;
+  hasExplicitDistrict: boolean;
   districtId: string;
   divisionId: string;
   remarks: string;
@@ -83,9 +91,79 @@ function excelSerialToIso(val: unknown, fallback = ''): string {
   return fallback;
 }
 
-function mapDeptToSection(rawDept: string, sheetName: string): { nameEn: string; id: string } {
-  const sec = resolveOfficialSection(rawDept) || resolveOfficialSection(sheetName);
-  return { nameEn: sec.nameEn, id: sec.id };
+function slugifyOrgId(raw: string): string {
+  return (
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'common'
+  );
+}
+
+function isGenericSheetName(name: string): boolean {
+  return /^sheet\d*$/i.test(name.trim()) || name.trim().toLowerCase() === 'all';
+}
+
+function mapSectionAndDept(
+  rowSectionRaw: string,
+  rowDeptRaw: string,
+  sheetDeptHeader: string,
+  sheetName: string
+): {
+  mappedSection: string;
+  mappedSectionId: string;
+  mappedDeptName: string;
+  mappedDeptId: string;
+  departmentDisplay: string;
+} {
+  const candidates = [rowSectionRaw, rowDeptRaw, sheetDeptHeader, sheetName]
+    .map(v => String(v || '').trim())
+    .filter(Boolean);
+
+  for (const cand of candidates) {
+    const sec = findOfficialSection(cand);
+    if (sec) {
+      const explicitDept = rowDeptRaw.trim();
+      const useSeparateDept =
+        Boolean(explicitDept) &&
+        explicitDept.toLowerCase() !== sec.nameEn.toLowerCase() &&
+        explicitDept.toLowerCase() !== rowSectionRaw.trim().toLowerCase();
+      return {
+        mappedSection: sec.nameEn,
+        mappedSectionId: sec.id,
+        mappedDeptName: useSeparateDept ? explicitDept : sec.nameEn,
+        mappedDeptId: useSeparateDept ? slugifyOrgId(explicitDept) : sec.category.toLowerCase(),
+        departmentDisplay: explicitDept || sheetDeptHeader || sec.nameEn,
+      };
+    }
+  }
+
+  const meaningfulSection =
+    rowSectionRaw.trim() ||
+    rowDeptRaw.trim() ||
+    (!isGenericSheetName(sheetDeptHeader) ? sheetDeptHeader.trim() : '') ||
+    (!isGenericSheetName(sheetName) ? sheetName.trim() : '');
+
+  if (meaningfulSection) {
+    const deptName = rowDeptRaw.trim() || meaningfulSection;
+    return {
+      mappedSection: meaningfulSection,
+      mappedSectionId: slugifyOrgId(meaningfulSection),
+      mappedDeptName: deptName,
+      mappedDeptId: slugifyOrgId(deptName),
+      departmentDisplay: deptName,
+    };
+  }
+
+  const fallback = CHARU_FACTORY_SECTIONS[CHARU_FACTORY_SECTIONS.length - 1];
+  return {
+    mappedSection: fallback.nameEn,
+    mappedSectionId: fallback.id,
+    mappedDeptName: fallback.nameEn,
+    mappedDeptId: fallback.category.toLowerCase(),
+    departmentDisplay: fallback.nameEn,
+  };
 }
 
 function matchDistrict(rawDistrict: string): { districtId: string; divisionId: string } {
@@ -128,13 +206,33 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
   const [activeSheet, setActiveSheet] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyHighlighted, setOnlyHighlighted] = useState<boolean>(false);
-  const [skipExistingIds, setSkipExistingIds] = useState<boolean>(true);
+  const [updateExisting, setUpdateExisting] = useState<boolean>(true);
   const [duplicateInFileCount, setDuplicateInFileCount] = useState<number>(0);
   const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
   const [defaultSalaryType, setDefaultSalaryType] = useState<'HO' | 'Cash'>('HO');
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
-  const existingEmpIds = useMemo(() => new Set(employees.map(e => String(e.empId).trim())), [employees]);
+  const existingEmpMap = useMemo(() => {
+    const map = new Map<string, Employee>();
+    for (const emp of employees) {
+      const key = String(emp.empId || '').trim().toLowerCase();
+      if (key) map.set(key, emp);
+    }
+    return map;
+  }, [employees]);
+
+  const getExistingMatch = (empId: string): Employee | undefined =>
+    existingEmpMap.get(String(empId || '').trim().toLowerCase());
+
+  const hasSectionOrDeptChange = (r: ImportedExcelEmployee, existing: Employee): boolean => {
+    const curSecId = String(existing.employment?.sectionId || '').trim().toLowerCase();
+    const curSecName = String(existing.employment?.sectionName || '').trim().toLowerCase();
+    const curDeptName = String(existing.employment?.deptName || '').trim().toLowerCase();
+    const newSecId = r.mappedSectionId.trim().toLowerCase();
+    const newSecName = r.mappedSection.trim().toLowerCase();
+    const newDeptName = r.mappedDeptName.trim().toLowerCase();
+    return curSecId !== newSecId || curSecName !== newSecName || curDeptName !== newDeptName;
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -151,19 +249,19 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     wb.SheetNames.forEach(sheetName => {
       const ws = wb.Sheets[sheetName];
       const aoa = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' });
-      if (aoa.length < 4) return;
+      if (aoa.length < 2) return;
 
-      let departmentRaw = sheetName;
+      let sheetDeptHeader = '';
       let headerIdx = -1;
 
       for (let i = 0; i < Math.min(12, aoa.length); i++) {
         const lineText = aoa[i].map(c => String(c || '').trim()).join(' ');
-        const deptMatch = lineText.match(/Department\s*:\s*(.+)/i);
+        const deptMatch = lineText.match(/(?:Department|Dept|Section)(?:\s*Name)?\s*:\s*(.+)/i);
         if (deptMatch && deptMatch[1]) {
-          departmentRaw = deptMatch[1].trim();
+          sheetDeptHeader = deptMatch[1].trim();
         }
         const rowLower = aoa[i].map(c => String(c || '').trim().toLowerCase());
-        if (rowLower.some(c => c.includes('name of employee') || c === 'name')) {
+        if (rowLower.some(c => c.includes('name of employee') || c === 'name' || c === 'employee name')) {
           headerIdx = i;
           break;
         }
@@ -176,12 +274,27 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         const idx = headers.findIndex(h => preds.some(p => p(h)));
         return idx >= 0 ? idx : fallbackIdx;
       };
+      const findOptionalCol = (preds: Array<(h: string) => boolean>) => {
+        return headers.findIndex(h => preds.some(p => p(h)));
+      };
 
       const colSl = findCol([h => h === 'sl no' || h === 'sl'], 0);
       const colReg = findCol([h => h.includes('register')], 1);
-      const colId = findCol([h => h === 'id' || h === 'emp id' || h === 'employee id'], 2);
-      const colName = findCol([h => h.includes('name of employee') || h === 'name'], 3);
+      const colId = findCol(
+        [h => h === 'id' || h === 'emp id' || h === 'employee id' || h === 'emp_id' || h === 'id no' || h === 'pin'],
+        2
+      );
+      const colName = findCol(
+        [h => h.includes('name of employee') || h === 'name' || h === 'employee name'],
+        3
+      );
       const colDesig = findCol([h => h.includes('designation')], 4);
+      const colSection = findOptionalCol([
+        h => h === 'section' || h === 'section name' || h === 'sec' || h.includes('section'),
+      ]);
+      const colDepartment = findOptionalCol([
+        h => h === 'department' || h === 'department name' || h === 'dept' || h === 'dept name' || h.includes('department'),
+      ]);
       const colJoin = findCol([h => h.includes('joining') || h === 'doj'], 5);
       const colTenure = findCol([h => h.includes('tenure')], 7);
       const colConfirm = findCol([h => h.includes('confirm date')], 8);
@@ -196,14 +309,35 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       const colNid = findCol([h => h === 'nid' || h.includes('national id')], 18);
       const colBc = findCol([h => h === 'bc' || h.includes('birth cert')], 19);
 
-      const { nameEn: mappedSection, id: mappedSectionId } = mapDeptToSection(departmentRaw, sheetName);
+      let activeSheetDept = sheetDeptHeader;
 
       for (let r = headerIdx + 1; r < aoa.length; r++) {
         const row = aoa[r];
         const rawName = String(row[colName] || '').trim();
         const rawId = String(row[colId] || '').trim();
+
+        // Support mid-sheet group header rows like "Department : Kiln" or "Section : Mechanical"
+        if (!rawId) {
+          const lineText = row.map(c => String(c || '').trim()).join(' ').trim();
+          const midDeptMatch = lineText.match(/^(?:Department|Dept|Section)(?:\s*Name)?\s*:\s*(.+)/i);
+          if (midDeptMatch && midDeptMatch[1]) {
+            activeSheetDept = midDeptMatch[1].trim();
+            continue;
+          }
+        }
+
         if (!rawName && !rawId) continue;
         if (rawName.toLowerCase().includes('total')) continue;
+
+        const rowSectionRaw = colSection >= 0 ? String(row[colSection] || '').trim() : '';
+        const rowDeptRaw = colDepartment >= 0 ? String(row[colDepartment] || '').trim() : '';
+        const {
+          mappedSection,
+          mappedSectionId,
+          mappedDeptName,
+          mappedDeptId,
+          departmentDisplay,
+        } = mapSectionAndDept(rowSectionRaw, rowDeptRaw, activeSheetDept, sheetName);
 
         // Detect fill colors across all cells in this Excel row
         const cellColors: Record<string, string> = {};
@@ -212,6 +346,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           ['id', colId],
           ['name', colName],
           ['designation', colDesig],
+          ['section', colSection],
+          ['department', colDepartment],
           ['joining', colJoin],
           ['confirmDate', colConfirm],
           ['dob', colDob],
@@ -240,30 +376,42 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           continue;
         }
         seenIds.add(normId);
+
         const districtRaw = String(row[colDistrict] || '').trim();
         const { districtId, divisionId } = matchDistrict(districtRaw);
+        const desigRaw = String(row[colDesig] || '').trim();
+        const joinIso = excelSerialToIso(row[colJoin], '');
+        const dobIso = excelSerialToIso(row[colDob], '');
+        const bloodRaw = String(row[colBlood] || '').trim();
 
         parsed.push({
           uid: `${sheetName}__${r}__${cleanId}`,
           sheetName,
-          departmentRaw,
+          departmentRaw: departmentDisplay,
           mappedSection,
           mappedSectionId,
+          mappedDeptName,
+          mappedDeptId,
           slNo: String(row[colSl] || '').trim(),
           regSlNo: String(row[colReg] || '').trim(),
           empId: cleanId,
           deviceCode: cleanId,
           nameEn: rawName || `Employee ${cleanId}`,
-          designation: String(row[colDesig] || '').trim() || 'Operator',
-          joinDate: excelSerialToIso(row[colJoin], new Date().toISOString().slice(0, 10)),
+          designation: desigRaw || 'Operator',
+          hasDesignation: Boolean(desigRaw),
+          joinDate: joinIso || new Date().toISOString().slice(0, 10),
+          hasExplicitJoinDate: Boolean(joinIso),
           tenure: String(row[colTenure] || '').trim(),
           confirmDate: excelSerialToIso(row[colConfirm], '') || null,
-          dob: excelSerialToIso(row[colDob], '1995-01-01'),
+          dob: dobIso || '1995-01-01',
+          hasExplicitDob: Boolean(dobIso),
           age: String(row[colAge] || '').trim(),
           confirmStatus: String(row[colConfirmStatus] || '').trim(),
           phone: String(row[colMobile] || '').trim(),
-          bloodGroup: String(row[colBlood] || '').trim() || 'B+',
+          bloodGroup: bloodRaw || 'B+',
+          hasExplicitBlood: Boolean(bloodRaw),
           districtRaw,
+          hasExplicitDistrict: Boolean(districtRaw),
           districtId,
           divisionId,
           remarks: String(row[colRemarks] || '').trim(),
@@ -282,6 +430,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
     setActiveSheet('ALL');
     setOnlyHighlighted(false);
     setSelectedUids(new Set(parsed.map(p => p.uid)));
+    e.target.value = '';
   };
 
   const sheetTabs = useMemo(() => {
@@ -298,12 +447,29 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       if (activeSheet !== 'ALL' && r.sheetName !== activeSheet) return false;
       if (onlyHighlighted && !r.rowHighlightColor) return false;
       if (q) {
-        const hay = `${r.empId} ${r.deviceCode} ${r.nameEn} ${r.designation} ${r.mappedSection} ${r.phone} ${r.districtRaw} ${r.nid} ${r.bc} ${r.education} ${r.sheetName}`.toLowerCase();
+        const hay = `${r.empId} ${r.deviceCode} ${r.nameEn} ${r.designation} ${r.mappedSection} ${r.mappedDeptName} ${r.phone} ${r.districtRaw} ${r.nid} ${r.bc} ${r.education} ${r.sheetName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [rows, activeSheet, onlyHighlighted, searchQuery]);
+
+  const selectionStats = useMemo(() => {
+    let newCount = 0;
+    let updateCount = 0;
+    let orgChangedCount = 0;
+    for (const r of filteredRows) {
+      if (!selectedUids.has(r.uid)) continue;
+      const existing = existingEmpMap.get(String(r.empId).trim().toLowerCase());
+      if (existing) {
+        updateCount++;
+        if (hasSectionOrDeptChange(r, existing)) orgChangedCount++;
+      } else {
+        newCount++;
+      }
+    }
+    return { newCount, updateCount, orgChangedCount };
+  }, [filteredRows, selectedUids, existingEmpMap]);
 
   const toggleSelect = (uid: string) => {
     setSelectedUids(prev => {
@@ -329,19 +495,19 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
 
   const handleBulkImport = () => {
     const selectedTargets = filteredRows.filter(r => selectedUids.has(r.uid));
-    const skippedExisting = skipExistingIds
-      ? selectedTargets.filter(r => existingEmpIds.has(r.empId)).length
+    const skippedExisting = !updateExisting
+      ? selectedTargets.filter(r => Boolean(getExistingMatch(r.empId))).length
       : 0;
-    const targets = skipExistingIds
-      ? selectedTargets.filter(r => !existingEmpIds.has(r.empId))
-      : selectedTargets;
+    const targets = updateExisting
+      ? selectedTargets
+      : selectedTargets.filter(r => !getExistingMatch(r.empId));
 
     if (targets.length === 0) {
       alert(
-        skipExistingIds && skippedExisting > 0
+        !updateExisting && skippedExisting > 0
           ? locale === 'bn'
-            ? `সিলেক্ট করা সবগুলো (${skippedExisting} টি) Employee ID ইতিমধ্যেই ডাটাবেজে আছে! ডুপ্লিকেট এড়াতে সেগুলো স্কিপ করা হয়েছে।`
-            : `All ${skippedExisting} selected Employee IDs already exist in the database and were skipped to prevent duplicates.`
+            ? `সিলেক্ট করা সবগুলো (${skippedExisting} টি) Employee ID ইতিমধ্যেই ডাটাবেজে আছে! আপডেট করতে "বিদ্যমান কর্মী আপডেট করুন" অপশনটি চালু করুন।`
+            : `All ${skippedExisting} selected Employee IDs already exist in the database. Enable "Update Existing Employees" to update them.`
           : locale === 'bn'
             ? 'কমপক্ষে একজন কর্মী সিলেক্ট করুন।'
             : 'Please select at least one row.'
@@ -349,13 +515,80 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       return;
     }
 
-    const newEmployees: Employee[] = [];
+    const upsertedEmployees: Employee[] = [];
     const newBalances: LeaveBalance[] = [];
     const year = new Date().getFullYear();
+    let addedCount = 0;
+    let updatedCount = 0;
 
     targets.forEach(r => {
-      const secObj = CHARU_FACTORY_SECTIONS.find(s => s.id === r.mappedSectionId);
+      const existing = getExistingMatch(r.empId);
       const idNum = r.nid || r.bc || '';
+
+      if (existing) {
+        updatedCount++;
+        const districtChanged = r.hasExplicitDistrict && r.districtId !== existing.homeDistrictId;
+        const mergedAddress = r.hasExplicitDistrict
+          ? {
+              present: {
+                divisionId: r.divisionId,
+                districtId: r.districtId,
+                upazila: districtChanged ? '' : existing.address?.present?.upazila || '',
+                details: districtChanged
+                  ? `জেলা: ${r.districtRaw}`
+                  : existing.address?.present?.details || `জেলা: ${r.districtRaw}`,
+              },
+              permanent: {
+                divisionId: r.divisionId,
+                districtId: r.districtId,
+                upazila: districtChanged ? '' : existing.address?.permanent?.upazila || '',
+                details: districtChanged
+                  ? `জেলা: ${r.districtRaw}`
+                  : existing.address?.permanent?.details || `জেলা: ${r.districtRaw}`,
+              },
+            }
+          : existing.address;
+
+        const keepCustomNameBn =
+          Boolean(existing.nameBn) && existing.nameBn.trim() !== existing.nameEn.trim();
+
+        const updatedEmp: Employee = {
+          ...existing,
+          deviceCode: existing.deviceCode || r.deviceCode,
+          nameEn: r.nameEn || existing.nameEn,
+          nameBn: keepCustomNameBn ? existing.nameBn : r.nameEn || existing.nameBn,
+          dob: r.hasExplicitDob ? r.dob : existing.dob,
+          phone: r.phone || existing.phone,
+          homeDistrictId: r.hasExplicitDistrict ? r.districtId : existing.homeDistrictId,
+          address: mergedAddress,
+          employment: {
+            ...existing.employment,
+            joinDate: r.hasExplicitJoinDate ? r.joinDate : existing.employment.joinDate,
+            confirmationDate: r.confirmDate ?? existing.employment.confirmationDate ?? null,
+            deptId: r.mappedDeptId,
+            deptName: r.mappedDeptName,
+            sectionId: r.mappedSectionId,
+            sectionName: r.mappedSection,
+            designationName: r.hasDesignation ? r.designation : existing.employment.designationName,
+          },
+          idDocType: r.nid ? 'nid' : r.bc ? 'brn' : existing.idDocType,
+          nidOrBrn: idNum || existing.nidOrBrn,
+          educationBn: r.education || existing.educationBn,
+          privateInfo: {
+            ...existing.privateInfo,
+            nid: idNum || existing.privateInfo?.nid || '',
+            bloodGroup: r.hasExplicitBlood ? r.bloodGroup : existing.privateInfo?.bloodGroup || 'B+',
+            emergencyContact: {
+              name: existing.privateInfo?.emergencyContact?.name || '',
+              phone: existing.privateInfo?.emergencyContact?.phone || r.phone || '',
+            },
+          },
+        };
+        upsertedEmployees.push(updatedEmp);
+        return;
+      }
+
+      addedCount++;
       const emp: Employee = {
         empId: r.empId,
         deviceCode: r.deviceCode,
@@ -385,8 +618,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           joinDate: r.joinDate,
           confirmationDate: r.confirmDate,
           type: 'permanent',
-          deptId: secObj?.category.toLowerCase() || 'production',
-          deptName: r.mappedSection,
+          deptId: r.mappedDeptId,
+          deptName: r.mappedDeptName,
           sectionId: r.mappedSectionId,
           sectionName: r.mappedSection,
           designationId: 'desig-imported',
@@ -425,7 +658,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
         isActive: true,
         proRataLeaves: { CL: 10, SL: 14, FL: 13, EL: 16, total: 53 },
       };
-      newEmployees.push(emp);
+      upsertedEmployees.push(emp);
       newBalances.push({
         empId: r.empId,
         year,
@@ -438,13 +671,17 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
       });
     });
 
-    onBulkImportEmployees(newEmployees, newBalances);
+    onBulkImportEmployees(upsertedEmployees, newBalances);
     setImportMsg(
       locale === 'bn'
-        ? `${newEmployees.length} জন কর্মী (জেলা, শিক্ষা, NID/BC সহ) সফলভাবে ইমপোর্ট হয়েছে! এখন Master Directory থেকে বায়োমেট্রিক পিন/আইডি দিয়ে ছবি ও তথ্য এডিট করতে পারবেন।`
-        : `Successfully imported ${newEmployees.length} employees with District, Education & NID/BC! Edit photos individually by Biometric PIN in Master Directory.`
+        ? `সফলভাবে সম্পন্ন: নতুন ${addedCount} জন যোগ এবং ${updatedCount} জন কর্মীর তথ্য (Section, Department ও প্রোফাইল) আপডেট হয়েছে!`
+        : `Completed successfully: ${addedCount} new employees added and ${updatedCount} existing employees updated (Section, Department & profile preserved)!`
     );
   };
+
+  const activeTargetCount = updateExisting
+    ? selectionStats.newCount + selectionStats.updateCount
+    : selectionStats.newCount;
 
   return (
     <div className="bg-white rounded-3xl border-2 border-slate-200 p-6 shadow-sm space-y-5">
@@ -455,14 +692,14 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
             <FileSpreadsheet className="w-6 h-6 text-[#15803D]" />
             <span>
               {locale === 'bn'
-                ? 'এক্সেল ফাইল থেকে কর্মী অনবোর্ডিং ইমপোর্ট'
-                : 'Import Employees from Excel Workbook'}
+                ? 'এক্সেল ফাইল থেকে কর্মী অনবোর্ডিং ইমপোর্ট / আপডেট'
+                : 'Import or Update Employees from Excel Workbook'}
             </span>
           </h2>
           <p className="text-xs font-semibold text-slate-600 mt-1">
             {locale === 'bn'
-              ? 'সব কলাম (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) ও হাইলাইট কালার অটো-ডিটেক্ট হবে।'
-              : 'Auto-detects all columns (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) and Excel row/cell highlight colors.'}
+              ? 'একই Unique ID থাকলে Section, Department, Designation ও পরিবর্তিত তথ্য স্বয়ংক্রিয়ভাবে আপডেট হবে (ছবি, বেতন ও ছুটি অক্ষুণ্ণ থাকবে)।'
+              : 'Auto-detects all columns (ID, Name, Section, Department, Designation, Joining, DOB, Mobile, Blood, District, NID, BC) and updates existing employees by Unique ID.'}
           </p>
         </div>
 
@@ -490,8 +727,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                 onChange={e => setDefaultSalaryType(e.target.value as 'HO' | 'Cash')}
                 className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
               >
-                <option value="HO">Default: HO (Bank)</option>
-                <option value="Cash">Default: Cash</option>
+                <option value="HO">New Default: HO (Bank)</option>
+                <option value="Cash">New Default: Cash</option>
               </select>
 
               <button
@@ -499,11 +736,15 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                 onClick={handleBulkImport}
                 className="px-4 py-2.5 bg-[#15803D] hover:bg-[#166534] text-white rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-sm cursor-pointer"
               >
-                <Users className="w-4 h-4" />
+                {updateExisting && selectionStats.updateCount > 0 ? (
+                  <RefreshCw className="w-4 h-4" />
+                ) : (
+                  <Users className="w-4 h-4" />
+                )}
                 <span>
                   {locale === 'bn'
-                    ? `সিলেক্টেড ইমপোর্ট (${filteredRows.filter(r => selectedUids.has(r.uid)).length})`
-                    : `Bulk Import (${filteredRows.filter(r => selectedUids.has(r.uid)).length})`}
+                    ? `ইমপোর্ট / আপডেট (${activeTargetCount})`
+                    : `Import / Update (${activeTargetCount})`}
                 </span>
               </button>
             </>
@@ -526,11 +767,11 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
           <FileSpreadsheet className="w-12 h-12 text-slate-400 mx-auto mb-3" />
           <p className="text-sm font-extrabold text-slate-800">
             {locale === 'bn'
-              ? 'Punch ok.xlsx বা হাইলাইট করা এক্সেল ফাইল সিলেক্ট করতে ক্লিক করুন'
-              : 'Click to upload Punch ok.xlsx or your highlighted department Excel file'}
+              ? 'Punch ok.xlsx বা আপডেটেড এক্সেল ফাইল সিলেক্ট করতে ক্লিক করুন'
+              : 'Click to upload Punch ok.xlsx or your updated department Excel file'}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Detects all 20 columns (ID, Name, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) + Fill Colors
+            Detects all columns (ID, Name, Section, Department, Designation, Joining, Confirm Date, DOB, Mobile, Blood, District, Education, NID, BC) + Fill Colors
           </p>
         </div>
       ) : (
@@ -571,7 +812,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder={locale === 'bn' ? 'আইডি, নাম, জেলা, NID, শিক্ষা...' : 'Search ID, Name, District, NID...'}
+                  placeholder={locale === 'bn' ? 'আইডি, নাম, সেকশন, জেলা, NID...' : 'Search ID, Name, Section, District...'}
                   className="pl-9 pr-4 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 w-64"
                 />
               </div>
@@ -595,19 +836,34 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
               <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 border border-slate-300 text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={skipExistingIds}
-                  onChange={e => setSkipExistingIds(e.target.checked)}
+                  checked={updateExisting}
+                  onChange={e => setUpdateExisting(e.target.checked)}
                   className="cursor-pointer"
                 />
                 <span>
-                  {locale === 'bn' ? 'বিদ্যমান ID স্কিপ করুন (Unique Only)' : 'Skip Existing IDs (Unique Only)'}
+                  {locale === 'bn'
+                    ? 'বিদ্যমান কর্মী আপডেট করুন (Unique ID অনুযায়ী)'
+                    : 'Update Existing Employees by Unique ID'}
                 </span>
               </label>
             </div>
 
-            <div className="text-xs font-bold text-slate-500">
-              {filteredRows.length} unique IDs
-              {duplicateInFileCount > 0 ? ` · ${duplicateInFileCount} duplicate IDs skipped from Excel` : ''}
+            <div className="text-xs font-bold text-slate-500 flex flex-wrap items-center gap-2">
+              <span>{filteredRows.length} unique IDs</span>
+              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                New: {selectionStats.newCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+                Update: {selectionStats.updateCount}
+              </span>
+              {selectionStats.orgChangedCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                  Section/Dept Changed: {selectionStats.orgChangedCount}
+                </span>
+              )}
+              {duplicateInFileCount > 0 && (
+                <span>· {duplicateInFileCount} duplicate IDs skipped from Excel</span>
+              )}
             </div>
           </div>
 
@@ -628,6 +884,7 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                   <th className="p-2">Name of Employee</th>
                   <th className="p-2">Designation</th>
                   <th className="p-2">Section</th>
+                  <th className="p-2">Department</th>
                   <th className="p-2">Joining</th>
                   <th className="p-2">Confirm Date</th>
                   <th className="p-2">DOB</th>
@@ -644,7 +901,8 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200 whitespace-nowrap">
                 {filteredRows.map(r => {
-                  const exists = existingEmpIds.has(r.empId);
+                  const existing = getExistingMatch(r.empId);
+                  const orgChanged = existing ? hasSectionOrDeptChange(r, existing) : false;
                   return (
                     <tr
                       key={r.uid}
@@ -667,9 +925,25 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                           <Fingerprint className="w-3.5 h-3.5 text-[#EC1C24]" />
                           <span>{r.empId}</span>
                         </div>
-                        {exists && (
+                        {existing ? (
+                          orgChanged ? (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">
+                              {updateExisting ? 'Update · Sec/Dept' : 'Skip · Sec/Dept'}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                                updateExisting
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {updateExisting ? 'In DB · Update' : 'In DB · Skip'}
+                            </span>
+                          )
+                        ) : (
                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">
-                            In DB
+                            New
                           </span>
                         )}
                       </td>
@@ -685,7 +959,18 @@ export const ExcelOnboardingImport: React.FC<ExcelOnboardingImportProps> = ({
                       >
                         {r.designation}
                       </td>
-                      <td className="p-2 font-bold text-emerald-800">{r.mappedSection}</td>
+                      <td
+                        style={r.cellColors.section ? { backgroundColor: r.cellColors.section } : undefined}
+                        className="p-2 font-bold text-emerald-800"
+                      >
+                        {r.mappedSection}
+                      </td>
+                      <td
+                        style={r.cellColors.department ? { backgroundColor: r.cellColors.department } : undefined}
+                        className="p-2 font-semibold text-slate-700"
+                      >
+                        {r.mappedDeptName}
+                      </td>
                       <td
                         style={r.cellColors.joining ? { backgroundColor: r.cellColors.joining } : undefined}
                         className="p-2 font-mono text-slate-700"

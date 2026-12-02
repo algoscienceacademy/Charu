@@ -445,8 +445,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
             }
             setEditToast(
               locale === 'bn'
-                ? `${newEmps.length} জন ইউনিক কর্মী এক্সেল থেকে সফলভাবে ইমপোর্ট করা হয়েছে!`
-                : `${newEmps.length} unique employees imported from Excel!`
+                ? `${newEmps.length} জন কর্মী এক্সেল থেকে সফলভাবে ইমপোর্ট / আপডেট করা হয়েছে!`
+                : `${newEmps.length} employees imported / updated from Excel!`
             );
             setTimeout(() => setEditToast(null), 5000);
           }}
