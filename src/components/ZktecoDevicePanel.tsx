@@ -97,13 +97,6 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [newTermName, setNewTermName] = useState('');
   const [showAddTerminal, setShowAddTerminal] = useState(false);
 
-  // ZKTeco BioTime Server (192.168.1.201:8580) direct API sync
-  const [biotimeUrl, setBiotimeUrl] = useState('http://192.168.1.201:8580');
-  const [biotimeUser, setBiotimeUser] = useState('');
-  const [biotimePass, setBiotimePass] = useState('');
-  const [biotimeSyncing, setBiotimeSyncing] = useState(false);
-  const [autoSyncBioTime, setAutoSyncBioTime] = useState(true);
-
   const loadSupabaseDevices = useCallback(async () => {
     const [list, savedCfg] = await Promise.all([
       fetchZktecoDevices(),
@@ -115,9 +108,6 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
         ...prev,
         ...savedCfg,
       }));
-      if (savedCfg.biotimeUrl) setBiotimeUrl(String(savedCfg.biotimeUrl));
-      if (savedCfg.biotimeUser) setBiotimeUser(String(savedCfg.biotimeUser));
-      if (savedCfg.biotimePass) setBiotimePass(String(savedCfg.biotimePass));
     }
   }, []);
 
@@ -174,10 +164,10 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           config: prev?.config || currentCfg,
           diagnosis: analyzeZktecoNetworkReadiness(currentCfg),
           cloudConnection: prev?.cloudConnection || {
-            baseUrl: 'https://charuhr.vercel.app',
-            domain: currentCfg.currentCloudServerAddress || '192.168.1.201',
-            httpsPort: currentCfg.currentCloudServerPort || 8580,
-            admsEndpoint: `http://${currentCfg.currentCloudServerAddress || '192.168.1.201'}:${currentCfg.currentCloudServerPort || 8580}/iclock/cdata`,
+            baseUrl: 'https://charuhr.pages.dev',
+            domain: 'charuhr.pages.dev',
+            httpsPort: 443,
+            admsEndpoint: 'https://charuhr.pages.dev/iclock/cdata',
             bridgeIngestEndpoint: '',
             bridgeSecretConfigured: false,
           },
@@ -243,15 +233,12 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
     const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
     const sbUrl = (eApi?.getEnv?.('VITE_SUPABASE_URL') || eApi?.getEnv?.('SUPABASE_URL') || (import.meta as any).env?.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co');
     const sbKey = (eApi?.getEnv?.('VITE_SUPABASE_ANON_KEY') || eApi?.getEnv?.('SUPABASE_ANON_KEY') || (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT');
-    const upstreamIp = formConfig.currentCloudServerAddress || '192.168.1.201';
-    const upstreamPort = formConfig.currentCloudServerPort || 8580;
     const scriptContent = generateLocalBridgeScript(
-      statusData?.cloudConnection?.baseUrl || 'https://charuhr.vercel.app',
+      statusData?.cloudConnection?.baseUrl || 'https://charuhr.pages.dev',
       formConfig,
       {
         url: sbUrl,
         anonKey: sbKey,
-        upstreamZkUrl: `http://${upstreamIp}:${upstreamPort}`,
       }
     );
     triggerTextDownload('zkteco-charu-bridge.mjs', scriptContent, 'application/javascript;charset=utf-8');
@@ -267,81 +254,6 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const handleDownloadBatLauncher = () => {
     triggerTextDownload('start-charu-bridge.bat', generateWindowsBridgeBatScript(), 'text/plain;charset=utf-8');
   };
-
-  const handleBioTimeSync = async (silent = false) => {
-    const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
-    const cleanUrl = biotimeUrl.trim() || `http://${formConfig.currentCloudServerAddress || '192.168.1.201'}:${formConfig.currentCloudServerPort || 8580}`;
-    if (!eApi?.syncBioTime) {
-      if (!silent) {
-        setBannerMsg({
-          type: 'error',
-          text:
-            locale === 'bn'
-              ? 'BioTime লোকাল সার্ভার (192.168.1.201:8580) সিঙ্ক করতে অনুগ্রহ করে Electron ডেস্কটপ অ্যাপ থেকে চালান।'
-              : 'Please run from the Electron Desktop App to sync with local BioTime server (192.168.1.201:8580).',
-        });
-      }
-      return;
-    }
-    if (!silent) {
-      setBiotimeSyncing(true);
-      setBannerMsg(null);
-    }
-    try {
-      // Persist BioTime config to Supabase zkteco_state so all Electron PCs share it
-      if (!silent && biotimeUser.trim()) {
-        await saveZktecoStateConfig({
-          ...(formConfig as Record<string, any>),
-          biotimeUrl: cleanUrl,
-          biotimeUser: biotimeUser.trim(),
-          biotimePass: biotimePass,
-        }).catch(() => {});
-      }
-      const res = await eApi.syncBioTime({
-        biotimeUrl: cleanUrl,
-        username: biotimeUser.trim(),
-        password: biotimePass,
-        daysBack: 3,
-      });
-      if (res?.ok) {
-        if (!silent) {
-          setBannerMsg({
-            type: 'success',
-            text:
-              locale === 'bn'
-                ? `BioTime (192.168.1.201:8580) থেকে ${res.pulled}টি পাঞ্চ পাওয়া গেছে এবং ${res.synced}টি Supabase-এ সিঙ্ক হয়েছে!`
-                : `Pulled ${res.pulled} punches from BioTime (192.168.1.201:8580) and synced ${res.synced} to Supabase!`,
-          });
-        }
-        await fetchStatus(false);
-        await loadSupabaseDevices();
-      } else if (!silent) {
-        setBannerMsg({
-          type: 'error',
-          text: res?.error || 'BioTime sync failed.',
-        });
-      }
-    } catch (err: any) {
-      if (!silent) {
-        setBannerMsg({
-          type: 'error',
-          text: err?.message || 'BioTime connection failed.',
-        });
-      }
-    } finally {
-      if (!silent) setBiotimeSyncing(false);
-    }
-  };
-
-  // Auto-sync from BioTime every 60s when running in Electron and credentials are configured
-  useEffect(() => {
-    const eApi = typeof window !== 'undefined' ? (window as any).electronAPI : null;
-    if (!eApi?.syncBioTime || !autoSyncBioTime || !biotimeUser.trim() || !biotimePass) return;
-    const timer = setInterval(() => {
-      handleBioTimeSync(true);
-    }, 60000);
-    return () => clearInterval(timer);
-  }, [autoSyncBioTime, biotimeUser, biotimePass, biotimeUrl]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -814,37 +726,32 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
 
       {/* 2 CONNECTION METHODS SIDE BY SIDE */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* METHOD 1: DIRECT CLOUD ADMS (ONLY IF NOT USING 192.168.1.201 ZKTeco SOFTWARE) */}
-        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm space-y-4">
+        {/* METHOD 1: DIRECT CLOUDFLARE ADMS (charuhr.pages.dev — ZERO PC NEEDED) */}
+        <div className="bg-white rounded-3xl border-2 border-emerald-500/60 p-6 shadow-md space-y-4">
           <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-slate-700 text-white flex items-center justify-center font-black">
+              <div className="w-10 h-10 rounded-xl bg-[#EC1C24] text-white flex items-center justify-center font-black">
                 ১
               </div>
               <div>
                 <h3 className="text-base font-black text-[#1E1314]">
                   {locale === 'bn'
-                    ? 'পদ্ধতি ১: সরাসরি ক্লাউড ADMS (শুধু ওয়েব মোডের জন্য)'
-                    : 'Method 1: Direct Cloud ADMS (Web Domain Mode)'}
+                    ? 'পদ্ধতি ১: সরাসরি মেশিন থেকে Cloudflare ক্লাউড ADMS'
+                    : 'Method 1: Direct Machine-to-Cloudflare ADMS (Zero PC Needed)'}
                 </h3>
                 <p className="text-xs font-bold text-[#5E4D4E]">
                   {locale === 'bn'
-                    ? 'মেশিনে পাবলিক ডোমেইন দিলে অভ্যন্তরীণ 192.168.1.201 সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হবে'
-                    : 'Note: Changing Cloud Server Address disconnects internal 192.168.1.201 ZKTeco server'}
+                    ? 'আপনার ZKTeco মেশিনের স্ক্রিনে নিচের ৪টি মান বসালেই সরাসরি হাজিরা আসবে'
+                    : 'Enter these exact 4 settings on your ZKTeco device screen'}
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-black shrink-0">
-              সতর্কতা
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black shrink-0">
+              সুপারিশকৃত
             </span>
           </div>
 
-          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
-            ⚠️ আপনার হেড অফিসের বিল্ট-ইন ZKTeco সফটওয়্যার (192.168.1.201) চালু রাখতে চাইলে পদ্ধতি ১ ব্যবহার করবেন না—ডানপাশের{' '}
-            <span className="underline">পদ্ধতি ২ (সুপারিশকৃত)</span> অনুসরণ করুন।
-          </div>
-
-          <div className="space-y-3 text-sm opacity-90">
+          <div className="space-y-3 text-sm">
             <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-bold text-[#5E4D4E]">
@@ -871,10 +778,10 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#FFF8F1] border border-amber-300 flex items-center justify-between gap-2">
+            <div className="p-3.5 rounded-2xl bg-[#FFF8F1] border-2 border-amber-300 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-amber-900">
-                  ৩. Cloud Server Settings → Server Address
+                  ৩. Cloud Server Settings → Server Address (Domain)
                 </div>
                 <div className="text-sm font-black text-[#1E1314] mt-0.5 break-all">
                   {detectedDomain}
@@ -890,6 +797,20 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
               </button>
             </div>
 
+            <div className="p-3.5 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[#5E4D4E]">
+                  ৪. Cloud Server Settings → Server Port
+                </div>
+                <div className="text-sm font-black text-[#EC1C24] mt-0.5">
+                  HTTPS Port 443 <span className="text-xs font-bold text-emerald-700">(ডোমেইন ও HTTPS: ON থাকলে মেশিন স্বয়ংক্রিয়ভাবে ৪৪৩ পোর্ট নেয়)</span>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                Auto 443
+              </span>
+            </div>
+
             <div className="p-3 rounded-xl bg-slate-900 text-emerald-300 text-xs font-mono break-all flex items-center justify-between gap-2">
               <span>ADMS Push Endpoint: {admsEndpoint}</span>
               <button
@@ -903,101 +824,48 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           </div>
         </div>
 
-        {/* METHOD 2: BIOTIME (192.168.1.201:8580) DIRECT AUTO-SYNC — ZERO MACHINE CHANGES! */}
-        <div className="bg-white rounded-3xl border-2 border-emerald-500/60 p-6 shadow-md flex flex-col justify-between space-y-4">
+        {/* METHOD 2: LOCAL FACTORY PC BRIDGE (DIRECT TO SUPABASE — ZERO BIOTIME NEEDED) */}
+        <div className="bg-white rounded-3xl border-2 border-[#E6DCD2] p-6 shadow-sm flex flex-col justify-between space-y-4">
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-[#EDE4DC] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-black">
+                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black">
                   ২
                 </div>
                 <div>
                   <h3 className="text-base font-black text-[#1E1314]">
                     {locale === 'bn'
-                      ? 'পদ্ধতি ২: ZKTeco BioTime (192.168.1.201:8580) অটো-সিঙ্ক'
-                      : 'Method 2: ZKTeco BioTime (192.168.1.201:8580) Direct Sync'}
+                      ? 'পদ্ধতি ২: ফ্যাক্টরি পিসি লোকাল ব্রিজ (সরাসরি Supabase সিঙ্ক)'
+                      : 'Method 2: Factory PC Local LAN Bridge (Direct Supabase)'}
                   </h3>
                   <p className="text-xs font-bold text-[#5E4D4E]">
                     {locale === 'bn'
-                      ? 'মেশিনে কোনো পরিবর্তন ছাড়াই সরাসরি BioTime সার্ভার থেকে Supabase-এ পাঞ্চ আনুন'
-                      : 'Zero machine changes — pull punches directly from BioTime server into Supabase'}
+                      ? 'পুরনো ফার্মওয়্যারে HTTPS কাজ না করলে ফ্যাক্টরি পিসিতে ব্রিজ চালিয়ে সরাসরি Supabase-এ পাঠান'
+                      : 'HTTP ADMS fallback on any factory PC — pushes directly to Supabase'}
                   </p>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black shrink-0">
-                ১০০% উপযোগী
-              </span>
+              <Server className="w-5 h-5 text-blue-600 shrink-0" />
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
-              <div className="text-xs font-black text-emerald-900">
-                ✅ মেশিনে কোনো সেটিং বদলাতে হবে না (যেকোনো পিসির আইপি থেকে কাজ করবে):
-              </div>
-              <p className="text-xs font-semibold text-emerald-950/90 leading-relaxed">
-                আপনার ৩টি মেশিন আগের মতোই <code className="px-1 bg-white rounded border">192.168.1.201:8580</code> (BioTime)-এ ডাটা পাঠাবে। নিচে BioTime-এর লগইন ইউজার/পাসওয়ার্ড দিয়ে সিঙ্ক করলেই অফিসের যেকোনো পিসি থেকে সরাসরি <strong>Supabase</strong>-এ হাজিরা চলে আসবে!
-              </p>
-            </div>
+            <ol className="space-y-2.5 text-xs sm:text-sm font-bold text-[#2A1A1B] list-decimal pl-5">
+              <li>
+                ফ্যাক্টরির যেকোনো Windows/Linux পিসিতে <a href="https://nodejs.org" target="_blank" rel="noreferrer" className="text-blue-600 underline">Node.js (v18+)</a> ইনস্টল করে নিচের বাটন থেকে{' '}
+                <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">zkteco-charu-bridge.mjs</code> ও{' '}
+                <code className="px-1.5 py-0.5 rounded bg-[#FBF6F2] border border-[#D9CEC5]">start-charu-bridge.bat</code> ডাউনলোড করুন।
+              </li>
+              <li>
+                পিসির <code className="px-1.5 py-0.5 rounded bg-slate-100">ipconfig</code> দেখে ZKTeco মেশিনের{' '}
+                <span className="text-[#EC1C24]">Cloud Server Settings</span>-এ <strong>Enable Domain Name = OFF</strong>,{' '}
+                <strong>Server Address = ঐ পিসির IP</strong> এবং <strong>Server Port = 8580</strong> দিন।
+              </li>
+              <li>
+                পিসিতে <code className="bg-slate-900 text-amber-300 px-2 py-0.5 rounded">start-charu-bridge.bat</code> ডাবল-ক্লিক করে চালালেই প্রতিটি ফিঙ্গার/ফেস পাঞ্চ সরাসরি Supabase-এ চলে আসবে!
+              </li>
+            </ol>
 
-            {/* BioTime Credentials & Sync Box */}
-            <div className="p-4 rounded-2xl bg-[#FBF6F2] border border-[#E6DCD2] space-y-3">
-              <div>
-                <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
-                  BioTime সার্ভার অ্যাড্রেস (Server URL)
-                </label>
-                <input
-                  type="text"
-                  value={biotimeUrl}
-                  onChange={e => setBiotimeUrl(e.target.value)}
-                  placeholder="http://192.168.1.201:8580"
-                  className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-black text-[#1E1314]"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
-                    BioTime Username
-                  </label>
-                  <input
-                    type="text"
-                    value={biotimeUser}
-                    onChange={e => setBiotimeUser(e.target.value)}
-                    placeholder="admin"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-extrabold text-[#1E1314] mb-1">
-                    BioTime Password
-                  </label>
-                  <input
-                    type="password"
-                    value={biotimePass}
-                    onChange={e => setBiotimePass(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#D9CEC5] text-xs font-bold text-[#1E1314]"
-                  />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2A1A1B] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoSyncBioTime}
-                    onChange={e => setAutoSyncBioTime(e.target.checked)}
-                    className="rounded border-gray-300 text-emerald-600"
-                  />
-                  <span>প্রতি ১ মিনিটে অটো-সিঙ্ক চালু রাখুন</span>
-                </label>
-                <button
-                  type="button"
-                  disabled={biotimeSyncing}
-                  onClick={() => handleBioTimeSync(false)}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${biotimeSyncing ? 'animate-spin' : ''}`} />
-                  <span>{biotimeSyncing ? 'সিঙ্ক হচ্ছে...' : 'সেভ ও এখনই সিঙ্ক করুন'}</span>
-                </button>
-              </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 leading-relaxed">
+              <span className="font-black text-slate-900">💡 সরাসরি Supabase সিঙ্ক:</span> কোনো BioTime বা এক্সট্রা সফটওয়্যার ছাড়াই মেশিন থেকে পাঞ্চ সরাসরি আপনার <strong>Supabase</strong> ডাটাবেজে ও Cloudflare পোর্টালে (<code className="bg-white px-1 border rounded">charuhr.pages.dev</code>) রিয়েল-টাইমে পৌঁছে যাবে।
             </div>
           </div>
 

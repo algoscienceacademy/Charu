@@ -29,8 +29,8 @@ export default async function handler(req: any, res: any) {
     return res.status(200).end();
   }
 
-  const detectedDomain = 'charuhr.vercel.app';
-  const detectedBaseUrl = 'https://charuhr.vercel.app';
+  const detectedDomain = 'charuhr.pages.dev';
+  const detectedBaseUrl = 'https://charuhr.pages.dev';
 
   try {
     const headers = {

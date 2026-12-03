@@ -780,7 +780,7 @@ test('ZKTeco ADMS Protocol: Hardware Config, Subnet Mismatch Detection, ATTLOG P
   // 2. Subnet mismatch diagnostic: cloud domain has no subnet mismatch
   const diagCloud = analyzeZktecoNetworkReadiness({
     ...DEFAULT_USER_ZKTECO_CONFIG,
-    currentCloudServerAddress: 'charuhr.vercel.app',
+    currentCloudServerAddress: 'charuhr.pages.dev',
   });
   assert.equal(diagCloud.hasSubnetMismatch, false);
   assert.equal(diagCloud.hasInternetDns, true);

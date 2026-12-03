@@ -15,7 +15,7 @@ function resolveBaseUrl(req: any): string {
   if (process.env.APP_URL && process.env.APP_URL.trim()) {
     return process.env.APP_URL.trim().replace(/\/+$/, '');
   }
-  const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || 'charuhr.vercel.app').split(',')[0].trim();
+  const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || 'charuhr.pages.dev').split(',')[0].trim();
   const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
   return `${proto}://${host}`.replace(/\/+$/, '');
 }
