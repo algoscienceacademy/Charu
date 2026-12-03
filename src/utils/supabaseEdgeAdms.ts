@@ -8,6 +8,92 @@ export interface EdgeEnv {
   VITE_SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
+  HEAD_OFFICE_ADMS_URL?: string;
+}
+
+export interface HeadOfficeAdmsConfig {
+  enabled: boolean;
+  url: string;
+  location: string;
+}
+
+export function normalizeAdmsBaseUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return trimmed.replace(/\/iclock\/(cdata|getrequest|devicecmd)$/i, '');
+}
+
+export async function fetchHeadOfficeAdmsConfigEdge(
+  env: EdgeEnv | undefined
+): Promise<HeadOfficeAdmsConfig> {
+  const envUrl = normalizeAdmsBaseUrl(env?.HEAD_OFFICE_ADMS_URL || '');
+  try {
+    const res = await sbRest(env, 'zkteco_state?select=config&id=eq.default&limit=1');
+    if (res.ok) {
+      const rows = (await res.json().catch(() => [])) as any[];
+      const cfg = rows?.[0]?.config || {};
+      const url = normalizeAdmsBaseUrl(cfg.headOfficeAdmsUrl || envUrl);
+      const enabled = cfg.headOfficeAdmsEnabled !== false && Boolean(url);
+      const location = String(cfg.headOfficeAdmsLocation || 'Head Office ADMS Server').trim();
+      return { enabled, url, location };
+    }
+  } catch {}
+  return {
+    enabled: Boolean(envUrl),
+    url: envUrl,
+    location: 'Head Office ADMS Server',
+  };
+}
+
+export async function forwardToHeadOfficeAdmsEdge(
+  env: EdgeEnv | undefined,
+  params: {
+    method: string;
+    pathWithQuery: string;
+    rawBody?: string;
+    contentType?: string | null;
+    userAgent?: string | null;
+    incomingHeaders?: Headers | Record<string, string | string[] | undefined>;
+  }
+): Promise<{ forwarded: boolean; status?: number; text?: string; targetUrl?: string; error?: string }> {
+  const hopHeader =
+    params.incomingHeaders instanceof Headers
+      ? params.incomingHeaders.get('x-charu-cloud-hub')
+      : params.incomingHeaders?.['x-charu-cloud-hub'];
+  if (hopHeader === '1') {
+    return { forwarded: false, error: 'Loop prevented (x-charu-cloud-hub)' };
+  }
+
+  const cfg = await fetchHeadOfficeAdmsConfigEdge(env);
+  if (!cfg.enabled || !cfg.url || !/^https?:\/\//i.test(cfg.url)) {
+    return { forwarded: false };
+  }
+
+  const cleanPath = params.pathWithQuery.startsWith('/') ? params.pathWithQuery : `/${params.pathWithQuery}`;
+  const targetUrl = `${cfg.url}${cleanPath}`;
+  const headers: Record<string, string> = {
+    'Content-Type': params.contentType || 'text/plain; charset=utf-8',
+    'x-charu-cloud-hub': '1',
+  };
+  if (params.userAgent) headers['User-Agent'] = params.userAgent;
+
+  try {
+    const hasBody = params.method !== 'GET' && params.method !== 'HEAD';
+    const res = await fetch(targetUrl, {
+      method: params.method,
+      headers,
+      body: hasBody ? (params.rawBody ?? '') : undefined,
+      signal: AbortSignal.timeout(4500),
+    });
+    const text = await res.text().catch(() => '');
+    return { forwarded: true, status: res.status, text, targetUrl };
+  } catch (err: any) {
+    return {
+      forwarded: false,
+      targetUrl,
+      error: err?.message || 'Head Office ADMS endpoint unreachable',
+    };
+  }
 }
 
 export function getSupabaseCreds(env?: EdgeEnv) {
@@ -248,6 +334,118 @@ export async function ingestAdmsAttlogEdge(
 
   await recordDeviceHeartbeatEdge(env, sn);
   return parsedCount;
+}
+
+export function buildStandardAdmsHandshake(sn: string): string {
+  return [
+    `GET OPTION FROM: ${sn}`,
+    'ATTLOGStamp=0',
+    'OPERLOGStamp=9999',
+    'ATTPHOTOStamp=None',
+    'ErrorDelay=30',
+    'Delay=10',
+    'TransTimes=00:00;14:05',
+    'TransInterval=1',
+    'TransFlag=TransData AttLog\tOpLog',
+    'TimeZone=6',
+    'Realtime=1',
+    'Encrypt=None',
+  ].join('\n');
+}
+
+export async function handleAdmsCdataEdge(
+  env: EdgeEnv | undefined,
+  params: {
+    method: string;
+    sn: string;
+    table?: string;
+    pathWithQuery: string;
+    rawBody?: string;
+    contentType?: string | null;
+    userAgent?: string | null;
+    incomingHeaders?: Headers | Record<string, string | string[] | undefined>;
+  }
+): Promise<string> {
+  const sn = sanitizeSn(params.sn);
+  const table = String(params.table || '').toUpperCase();
+  const rawBody = String(params.rawBody || '');
+
+  if (params.method === 'GET') {
+    const [, headOfficeReply] = await Promise.all([
+      recordDeviceHeartbeatEdge(env, sn),
+      forwardToHeadOfficeAdmsEdge(env, {
+        method: 'GET',
+        pathWithQuery: params.pathWithQuery,
+        contentType: params.contentType,
+        userAgent: params.userAgent,
+        incomingHeaders: params.incomingHeaders,
+      }),
+    ]);
+    if (headOfficeReply.forwarded && headOfficeReply.status === 200 && headOfficeReply.text) {
+      return headOfficeReply.text;
+    }
+    return buildStandardAdmsHandshake(sn);
+  }
+
+  // POST: simultaneously persist to Supabase AND forward exact payload to Head Office ADMS
+  const [ingestResult, headOfficeReply] = await Promise.allSettled([
+    table === 'ATTLOG' && rawBody.trim()
+      ? ingestAdmsAttlogEdge(env, rawBody, sn, 'ADMS_CLOUD_PUSH')
+      : recordDeviceHeartbeatEdge(env, sn).then(() => 0),
+    forwardToHeadOfficeAdmsEdge(env, {
+      method: 'POST',
+      pathWithQuery: params.pathWithQuery,
+      rawBody,
+      contentType: params.contentType,
+      userAgent: params.userAgent,
+      incomingHeaders: params.incomingHeaders,
+    }),
+  ]);
+
+  if (
+    headOfficeReply.status === 'fulfilled' &&
+    headOfficeReply.value.forwarded &&
+    headOfficeReply.value.status === 200 &&
+    headOfficeReply.value.text
+  ) {
+    return headOfficeReply.value.text;
+  }
+
+  if (table === 'ATTLOG' && rawBody.trim()) {
+    const parsedCount = ingestResult.status === 'fulfilled' ? ingestResult.value : 0;
+    return `OK: ${parsedCount}`;
+  }
+  return 'OK';
+}
+
+export async function handleAdmsCommandEdge(
+  env: EdgeEnv | undefined,
+  params: {
+    method: string;
+    sn: string;
+    pathWithQuery: string;
+    rawBody?: string;
+    contentType?: string | null;
+    userAgent?: string | null;
+    incomingHeaders?: Headers | Record<string, string | string[] | undefined>;
+  }
+): Promise<string> {
+  const sn = sanitizeSn(params.sn);
+  const [, headOfficeReply] = await Promise.all([
+    recordDeviceHeartbeatEdge(env, sn),
+    forwardToHeadOfficeAdmsEdge(env, {
+      method: params.method,
+      pathWithQuery: params.pathWithQuery,
+      rawBody: params.rawBody,
+      contentType: params.contentType,
+      userAgent: params.userAgent,
+      incomingHeaders: params.incomingHeaders,
+    }),
+  ]);
+  if (headOfficeReply.forwarded && headOfficeReply.status === 200 && headOfficeReply.text) {
+    return headOfficeReply.text;
+  }
+  return 'OK';
 }
 
 export interface BiotimeSyncRequest {

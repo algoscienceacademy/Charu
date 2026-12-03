@@ -25,7 +25,7 @@ import {
   decodeBangladeshNidStructure,
 } from './src/utils/onboardingRules';
 import { BANGLADESH_DISTRICTS, BANGLADESH_DIVISIONS } from './src/data/districts';
-import { syncFromBiotimeEdge } from './src/utils/supabaseEdgeAdms';
+import { syncFromBiotimeEdge, normalizeAdmsBaseUrl } from './src/utils/supabaseEdgeAdms';
 import {
   DEFAULT_USER_ZKTECO_CONFIG,
   ZktecoDeviceConfig,
@@ -1685,6 +1685,23 @@ Return JSON matching the schema.
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err: any) {
       res.status(500).json({ ok: false, message: err?.message || 'BioTime sync failed', syncedCount: 0, terminalCount: 0 });
+    }
+  });
+
+  // Test Head Office ADMS endpoint reachability from server
+  app.post('/api/zkteco/test-head-office', async (req, res) => {
+    try {
+      const baseUrl = normalizeAdmsBaseUrl(req.body?.url || '');
+      if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+        res.status(400).json({ ok: false, message: 'Valid http:// or https:// URL required.' });
+        return;
+      }
+      const target = `${baseUrl}/iclock/cdata?SN=CLOUD-HUB-PROBE&options=all`;
+      const r = await fetch(target, { method: 'GET', signal: AbortSignal.timeout(5000) });
+      const text = await r.text().catch(() => '');
+      res.json({ ok: r.status < 500, status: r.status, target, preview: text.slice(0, 140) });
+    } catch (err: any) {
+      res.json({ ok: false, message: err?.message || 'Head Office endpoint unreachable.' });
     }
   });
 

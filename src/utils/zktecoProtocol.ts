@@ -27,6 +27,9 @@ export interface ZktecoDeviceConfig {
   currentCloudServerAddress: string;
   currentCloudServerPort: number;
   timezoneOffsetHours: number;
+  headOfficeAdmsEnabled?: boolean;
+  headOfficeAdmsUrl?: string;
+  headOfficeAdmsLocation?: string;
 }
 
 export interface ZktecoLivePunch {
@@ -86,6 +89,9 @@ export const DEFAULT_USER_ZKTECO_CONFIG: ZktecoDeviceConfig = {
   currentCloudServerAddress: '192.168.1.201',
   currentCloudServerPort: 443,
   timezoneOffsetHours: 6, // Asia/Dhaka (UTC+6)
+  headOfficeAdmsEnabled: true,
+  headOfficeAdmsUrl: 'http://192.168.1.201:8580',
+  headOfficeAdmsLocation: 'Head Office — BioTime ADMS Server',
 };
 
 const IPV4_REGEX =

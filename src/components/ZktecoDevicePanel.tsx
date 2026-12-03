@@ -105,6 +105,79 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [biotimeAutoSync, setBiotimeAutoSync] = useState(false);
   const [biotimeLastStatus, setBiotimeLastStatus] = useState<string | null>(null);
 
+  // Cloud Hub -> Head Office ADMS Endpoint State
+  const [testingHeadOffice, setTestingHeadOffice] = useState(false);
+  const [headOfficeTestResult, setHeadOfficeTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const isPrivateHeadOfficeUrl = (() => {
+    const u = (formConfig.headOfficeAdmsUrl || '').trim();
+    return /^https?:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
+  })();
+
+  const handleSaveHeadOffice = async () => {
+    setSaving(true);
+    setBannerMsg(null);
+    try {
+      await saveZktecoStateConfig(formConfig as Record<string, any>);
+      setBannerMsg({
+        type: 'success',
+        text:
+          locale === 'bn'
+            ? 'হেড অফিস ADMS এন্ডপয়েন্ট সফলভাবে সংরক্ষিত হয়েছে! এখন ক্লাউড সার্ভার সরাসরি Supabase ও হেড অফিস—উভয় স্থানে ডাটা পাঠাবে।'
+            : 'Head Office ADMS endpoint saved! Cloud hub will now simultaneously persist to Supabase and forward to Head Office.',
+      });
+    } catch {
+      setBannerMsg({
+        type: 'error',
+        text: locale === 'bn' ? 'হেড অফিস এন্ডপয়েন্ট সেভ করতে সমস্যা হয়েছে।' : 'Failed to save Head Office ADMS endpoint.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestHeadOffice = async () => {
+    const url = (formConfig.headOfficeAdmsUrl || '').trim();
+    if (!url) {
+      setHeadOfficeTestResult({
+        ok: false,
+        text: locale === 'bn' ? 'আগে হেড অফিস ADMS URL দিন।' : 'Enter a Head Office ADMS URL first.',
+      });
+      return;
+    }
+    setTestingHeadOffice(true);
+    setHeadOfficeTestResult(null);
+    try {
+      const res = await fetch('/api/zkteco/test-head-office', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data?.ok) {
+        setHeadOfficeTestResult({
+          ok: true,
+          text:
+            locale === 'bn'
+              ? `কানেকশন সফল! (HTTP ${data.status}) → ${data.target}`
+              : `Reachable from cloud! (HTTP ${data.status}) → ${data.target}`,
+        });
+      } else {
+        setHeadOfficeTestResult({
+          ok: false,
+          text: data?.message || (locale === 'bn' ? 'হেড অফিস এন্ডপয়েন্টে পৌঁছানো যায়নি।' : 'Head Office endpoint unreachable.'),
+        });
+      }
+    } catch (err: any) {
+      setHeadOfficeTestResult({
+        ok: false,
+        text: err?.message || 'Test request failed',
+      });
+    } finally {
+      setTestingHeadOffice(false);
+    }
+  };
+
   const loadSupabaseDevices = useCallback(async () => {
     const [list, savedCfg] = await Promise.all([
       fetchZktecoDevices(),
@@ -785,6 +858,112 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           <span>{bannerMsg.text}</span>
         </div>
       )}
+
+      {/* CENTRALIZED CLOUD HUB -> HEAD OFFICE ADMS ENDPOINT */}
+      <div className="bg-white rounded-3xl border-2 border-indigo-500/40 p-6 shadow-md space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDE4DC] pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+              <Radio className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#1E1314]">
+                {locale === 'bn'
+                  ? 'কেন্দ্রীয় ক্লাউড হাব → হেড অফিস ADMS এন্ডপয়েন্ট'
+                  : 'Centralized Cloud Hub → Head Office ADMS Endpoint'}
+              </h3>
+              <p className="text-xs font-bold text-[#5E4D4E]">
+                {locale === 'bn'
+                  ? 'কোনো লোকাল পিসি বা প্রক্সি ছাড়াই ক্লাউড থেকে একই সাথে Supabase ডাটাবেজ ও হেড অফিস ADMS সার্ভারে পাঞ্চ ফরোয়ার্ড হবে'
+                  : 'Server-side dual execution: simultaneously saves every punch to Supabase and forwards to your Head Office ADMS endpoint'}
+              </p>
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF6F2] border border-[#E6DCD2] text-xs font-extrabold text-[#1E1314] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formConfig.headOfficeAdmsEnabled !== false}
+              onChange={(e) => setFormConfig({ ...formConfig, headOfficeAdmsEnabled: e.target.checked })}
+              className="accent-indigo-600 w-4 h-4"
+            />
+            {locale === 'bn' ? 'হেড অফিস ফরোয়ার্ডিং চালু' : 'Enable Head Office Forwarding'}
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-4">
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              {locale === 'bn' ? 'হেড অফিস লোকেশন / নাম' : 'Head Office Location / Label'}
+            </label>
+            <input
+              type="text"
+              value={formConfig.headOfficeAdmsLocation || ''}
+              onChange={(e) => setFormConfig({ ...formConfig, headOfficeAdmsLocation: e.target.value })}
+              placeholder="Head Office Dhaka — BioTime ADMS"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D9CEC5] bg-[#FBF6F2] text-sm font-bold text-[#1E1314] focus:outline-none focus:border-indigo-600"
+            />
+          </div>
+
+          <div className="md:col-span-5">
+            <label className="block text-xs font-extrabold text-[#1E1314] mb-1">
+              {locale === 'bn' ? 'হেড অফিস ADMS এন্ডপয়েন্ট URL' : 'Head Office ADMS Endpoint URL'}
+            </label>
+            <input
+              type="text"
+              value={formConfig.headOfficeAdmsUrl || ''}
+              onChange={(e) => setFormConfig({ ...formConfig, headOfficeAdmsUrl: e.target.value })}
+              placeholder="https://biotime.yourdomain.com অথবা http://<Public-IP>:8580"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D9CEC5] bg-[#FBF6F2] text-sm font-bold text-[#1E1314] focus:outline-none focus:border-indigo-600"
+            />
+          </div>
+
+          <div className="md:col-span-3 flex gap-2">
+            <button
+              type="button"
+              disabled={testingHeadOffice}
+              onClick={handleTestHeadOffice}
+              className="flex-1 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white text-xs font-black transition-colors"
+            >
+              {testingHeadOffice
+                ? (locale === 'bn' ? 'টেস্ট হচ্ছে...' : 'Testing...')
+                : (locale === 'bn' ? 'টেস্ট' : 'Test')}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSaveHeadOffice}
+              className="flex-1 px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? (locale === 'bn' ? 'সেভ...' : 'Saving...') : (locale === 'bn' ? 'সেভ করুন' : 'Save')}
+            </button>
+          </div>
+        </div>
+
+        {isPrivateHeadOfficeUrl && formConfig.headOfficeAdmsEnabled !== false && (
+          <div className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3.5 py-2 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {locale === 'bn'
+                ? 'সতর্কতা: এটি একটি প্রাইভেট LAN IP (192.168.x.x)। কোনো লোকাল প্রক্সি ছাড়া সরাসরি ক্লাউড (Cloudflare/Vercel) থেকে পাঠাতে চাইলে হেড অফিস সার্ভারের পাবলিক IP/পোর্ট-ফরোয়ার্ড অথবা Cloudflare Tunnel URL দিন।'
+                : 'Note: This is a private LAN IP (192.168.x.x). For direct cloud-to-head-office forwarding without any on-premise proxy, use a public IP/port-forward or Cloudflare Tunnel URL.'}
+            </span>
+          </div>
+        )}
+
+        {headOfficeTestResult && (
+          <div
+            className={`text-xs font-bold rounded-xl px-3.5 py-2 border ${
+              headOfficeTestResult.ok
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : 'bg-rose-50 border-rose-300 text-rose-900'
+            }`}
+          >
+            {headOfficeTestResult.text}
+          </div>
+        )}
+      </div>
 
       {/* BIOTIME LOGIN & DIRECT SYNC (192.168.1.201:8580 — NO MACHINE SETTINGS CHANGE NEEDED) */}
       <div className="bg-white rounded-3xl border-2 border-[#EC1C24]/40 p-6 shadow-md space-y-4">
