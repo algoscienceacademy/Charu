@@ -284,6 +284,23 @@ const server = http.createServer(async (req, res) => {
   res.end('Charu HCM ZKTeco Dual-Relay Bridge Active');
 });
 
+server.on('error', async (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    try {
+      const probe = await fetch(`http://127.0.0.1:${LISTEN_PORT}/`, { signal: AbortSignal.timeout(1500) });
+      const text = await probe.text();
+      if (text.includes('Charu HCM ZKTeco')) {
+        console.log(`✅ Charu HCM ZKTeco Bridge is ALREADY running on port ${LISTEN_PORT}. No second instance needed.`);
+        process.exit(0);
+      }
+    } catch {}
+    console.error(`❌ Port ${LISTEN_PORT} is already in use by another process. Close that process or set LOCAL_ADMS_PORT to another port.`);
+    process.exit(1);
+  }
+  console.error('[BRIDGE SERVER ERROR]', err?.message || err);
+  process.exit(1);
+});
+
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
   console.log('==================================================================');
   console.log(`Charu HCM ZKTeco Dual-Relay Bridge Active on port ${LISTEN_PORT}`);

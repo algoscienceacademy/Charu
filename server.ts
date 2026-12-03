@@ -1692,8 +1692,15 @@ Return JSON matching the schema.
     admsApp.get('/health', (_req, res) => {
       res.json({ ok: true, service: 'Charu ZKTeco ADMS Receiver', port: ADMS_PORT });
     });
-    admsApp.listen(ADMS_PORT, ADMS_HOST, () => {
+    const admsServer = admsApp.listen(ADMS_PORT, ADMS_HOST, () => {
       console.log(`ZKTeco ADMS Receiver listening on http://${ADMS_HOST}:${ADMS_PORT}/iclock/cdata`);
+    });
+    admsServer.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        console.warn(`⚠️ ADMS port ${ADMS_PORT} is already in use (likely zkteco-charu-bridge.mjs is running). Main server continues on port ${PORT}.`);
+      } else {
+        console.error('[ADMS SERVER ERROR]', err.message);
+      }
     });
   }
   // Background TCP 4370 Poller (every 15s) for factory LAN ZKTeco machines (.203, .205, .207)
