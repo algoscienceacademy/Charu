@@ -4,7 +4,7 @@
  * =========================================================================
  * Pre-configured for your Factory Setup:
  *   - Factory Bridge PC IP    : 192.168.3.53 (Subnet 255.255.255.0, Gateway 192.168.3.1)
- *   - Destination 1 (BioTime) : http://192.168.1.201:8580 (Primary ADMS response & finger/user sync)
+ *   - Destination 1 (BioTime) : http://192.168.3.53:8580 (Primary ADMS response & finger/user sync)
  *   - Destination 2 (Vercel)  : https://charuhr.vercel.app (Custom Supabase ADMS API endpoint)
  *   - Direct Supabase Fallback: https://xalokzyyktudlcruiqmi.supabase.co (used if Vercel is unreachable)
  *   - Local ADMS Listen       : Port 8580 on 0.0.0.0 (HTTP, zero TLS issues)
@@ -15,7 +15,7 @@
  *      OR double-click "start-charu-bridge.bat" / run: node zkteco-charu-bridge.mjs
  *   3. Environment variables (in .env):
  *        LOCAL_ADMS_PORT=8580
- *        UPSTREAM_ZK_URL=http://192.168.1.201:8580
+ *        UPSTREAM_ZK_URL=http://192.168.3.53:8580
  *        VERCEL_ADMS_URL=https://charuhr.vercel.app
  *        ZKTECO_BRIDGE_SECRET=                      (optional secret token if enabled)
  */
@@ -40,7 +40,7 @@ try {
 const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 8580);
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
-const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.1.201:8580').replace(/\/+$/, '');
+const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.3.53:8580').replace(/\/+$/, '');
 const VERCEL_ADMS_URL = (process.env.VERCEL_ADMS_URL || process.env.CHARU_CLOUD_URL || 'https://charuhr.vercel.app').replace(/\/+$/, '');
 const BRIDGE_SECRET = process.env.ZKTECO_BRIDGE_SECRET || '';
 
@@ -202,10 +202,12 @@ async function syncRawAttlogToSupabase(rawBody, sn) {
 
 async function forwardAdmsRequest(label, baseUrl, req, rawBody, timeoutMs = 5000) {
   if (!baseUrl) return null;
+  if (label === 'BIOTIME' && req.headers['x-charu-bridge-hop'] === '1') return null;
   try {
     const targetUrl = `${baseUrl}${req.url}`;
     const headers = {
       'Content-Type': req.headers['content-type'] || 'text/plain',
+      'x-charu-bridge-hop': '1',
     };
     if (req.headers['user-agent']) headers['User-Agent'] = String(req.headers['user-agent']);
     if (BRIDGE_SECRET) headers['x-zkteco-secret'] = BRIDGE_SECRET;
