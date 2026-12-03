@@ -3,20 +3,21 @@
  * Charu Ceramic Industries Ltd — ZKTeco Dual-Relay & Direct Supabase Bridge
  * =========================================================================
  * Pre-configured for your Factory Setup:
- *   - Machine Ethernet IP   : 192.168.3.205 (Subnet 255.255.255.0, Gateway 192.168.3.1)
- *   - Built-in ZKTeco Host  : http://192.168.1.201:8580 (Keeps Emp ID/Name upload & 3-machine finger sync alive!)
- *   - Local ADMS Listen     : Port 8580 (HTTP, zero TLS issues)
- *   - Direct Cloud Sync     : Supabase (https://xalokzyyktudlcruiqmi.supabase.co)
- *   - Cloudflare App URL    : https://charuhr.pages.dev
+ *   - Factory Bridge PC IP    : 192.168.3.53 (Subnet 255.255.255.0, Gateway 192.168.3.1)
+ *   - Destination 1 (BioTime) : http://192.168.1.201:8580 (Primary ADMS response & finger/user sync)
+ *   - Destination 2 (Vercel)  : https://charuhr.vercel.app (Custom Supabase ADMS API endpoint)
+ *   - Direct Supabase Fallback: https://xalokzyyktudlcruiqmi.supabase.co (used if Vercel is unreachable)
+ *   - Local ADMS Listen       : Port 8580 on 0.0.0.0 (HTTP, zero TLS issues)
  *
- * HOW TO RUN ON FACTORY WINDOWS/LINUX PC (Node.js v18+ required):
- *   1. Put this file (zkteco-charu-bridge.mjs) in a folder (or alongside .env).
- *   2. Double-click "start-charu-bridge.bat" OR run in terminal:
- *        node zkteco-charu-bridge.mjs
- *   3. Optional environment variables (in .env or PowerShell):
+ * HOW TO RUN ON FACTORY WINDOWS PC (192.168.3.53, Node.js v18+ required):
+ *   1. Put this file (zkteco-charu-bridge.mjs) in a folder (e.g. C:\charu-bridge) alongside .env.
+ *   2. Run as persistent background service via scripts\install-bridge-service-192-168-3-53.ps1
+ *      OR double-click "start-charu-bridge.bat" / run: node zkteco-charu-bridge.mjs
+ *   3. Environment variables (in .env):
  *        LOCAL_ADMS_PORT=8580
- *        UPSTREAM_ZK_URL=http://192.168.1.201:8580   (set to "" to disable forwarding to ZKTeco software)
- *        ZKTECO_BRIDGE_SECRET=                      (optional secret token if you enabled one)
+ *        UPSTREAM_ZK_URL=http://192.168.1.201:8580
+ *        VERCEL_ADMS_URL=https://charuhr.vercel.app
+ *        ZKTECO_BRIDGE_SECRET=                      (optional secret token if enabled)
  */
 
 import http from 'node:http';
@@ -40,7 +41,7 @@ const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 8580);
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
 const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.1.201:8580').replace(/\/+$/, '');
-const CLOUD_URL = (process.env.CHARU_CLOUD_URL || 'https://charuhr.pages.dev').replace(/\/+$/, '');
+const VERCEL_ADMS_URL = (process.env.VERCEL_ADMS_URL || process.env.CHARU_CLOUD_URL || 'https://charuhr.vercel.app').replace(/\/+$/, '');
 const BRIDGE_SECRET = process.env.ZKTECO_BRIDGE_SECRET || '';
 
 function toMinutes(hhmm) {
@@ -199,84 +200,108 @@ async function syncRawAttlogToSupabase(rawBody, sn) {
   return { parsedCount: lines.length, addedCount: savedCount };
 }
 
-async function forwardToUpstreamZkteco(req, rawBody) {
-  if (!UPSTREAM_ZK_URL) return null;
+async function forwardAdmsRequest(label, baseUrl, req, rawBody, timeoutMs = 5000) {
+  if (!baseUrl) return null;
   try {
-    const targetUrl = `${UPSTREAM_ZK_URL}${req.url}`;
+    const targetUrl = `${baseUrl}${req.url}`;
+    const headers = {
+      'Content-Type': req.headers['content-type'] || 'text/plain',
+    };
+    if (req.headers['user-agent']) headers['User-Agent'] = String(req.headers['user-agent']);
+    if (BRIDGE_SECRET) headers['x-zkteco-secret'] = BRIDGE_SECRET;
+
+    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
     const upstreamRes = await fetch(targetUrl, {
       method: req.method,
-      headers: { 'Content-Type': req.headers['content-type'] || 'text/plain' },
-      body: req.method === 'POST' ? rawBody : undefined,
-      signal: AbortSignal.timeout(4000),
+      headers,
+      body: hasBody ? rawBody : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await upstreamRes.text();
-    return { status: upstreamRes.status, text };
+    return { ok: upstreamRes.ok, status: upstreamRes.status, text };
   } catch (err) {
-    console.warn(`[UPSTREAM WARN] Could not reach ${UPSTREAM_ZK_URL}: ${err.message}`);
+    console.warn(`[${label} WARN] Could not reach ${baseUrl}: ${err.message}`);
     return null;
   }
 }
 
+function buildFallbackHandshake(sn) {
+  return [
+    `GET OPTION FROM: ${sn}`,
+    'ATTLOGStamp=0',
+    'OPERLOGStamp=9999',
+    'ErrorDelay=30',
+    'Delay=10',
+    'TransTimes=00:00;14:05',
+    'TransInterval=1',
+    'TransFlag=TransData AttLog\tOpLog',
+    'TimeZone=6',
+    'Realtime=1',
+    'Encrypt=None',
+  ].join('\n');
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const sn = urlObj.searchParams.get('SN') || 'ZK-FACTORY-01';
+  const sn = urlObj.searchParams.get('SN') || urlObj.searchParams.get('sn') || 'ZK-FACTORY-01';
   const table = (urlObj.searchParams.get('table') || '').toUpperCase();
 
   let rawBody = '';
-  if (req.method === 'POST') {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
     await new Promise(resolve => {
       req.on('data', chunk => { rawBody += chunk.toString('utf-8'); });
       req.on('end', resolve);
     });
   }
 
-  // Optional dual-mirror to internal ZKTeco software (e.g. 192.168.1.201) so Emp/Finger sync works!
-  const upstreamReply = await forwardToUpstreamZkteco(req, rawBody);
+  // Health / status probe
+  if (req.method === 'GET' && urlObj.pathname === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Charu HCM ZKTeco Dual-Relay Bridge Active');
+    return;
+  }
+
+  // Simultaneously forward ADMS traffic to Destination 1 (BioTime) and Destination 2 (Vercel Supabase API)
+  const [biotimeReply, vercelReply] = await Promise.all([
+    forwardAdmsRequest('BIOTIME', UPSTREAM_ZK_URL, req, rawBody, 4500),
+    forwardAdmsRequest('VERCEL_ADMS', VERCEL_ADMS_URL, req, rawBody, 6500),
+  ]);
 
   // 1. ZKTeco ADMS Handshake
   if (req.method === 'GET' && urlObj.pathname === '/iclock/cdata') {
-    console.log(`[HEARTBEAT] ZKTeco SN=${sn} from ${req.socket.remoteAddress}`);
+    console.log(`[HANDSHAKE] SN=${sn} from ${req.socket.remoteAddress} | BioTime=${biotimeReply?.status ?? 'ERR'} | Vercel=${vercelReply?.status ?? 'ERR'}`);
     res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end(upstreamReply?.text || [
-      `GET OPTION FROM: ${sn}`,
-      'ATTLOGStamp=0',
-      'OPERLOGStamp=9999',
-      'ErrorDelay=30',
-      'Delay=10',
-      'TransTimes=00:00;14:05',
-      'TransInterval=1',
-      'TransFlag=TransData AttLog\tOpLog',
-      'TimeZone=6',
-      'Realtime=1',
-      'Encrypt=None',
-    ].join('\n'));
+    res.end((biotimeReply?.ok && biotimeReply.text) ? biotimeReply.text : buildFallbackHandshake(sn));
     return;
   }
 
-  // 2. ZKTeco ADMS Real-Time Attendance Push -> Direct Supabase Sync!
+  // 2. ZKTeco ADMS Real-Time Attendance / OpLog Push
   if (req.method === 'POST' && urlObj.pathname === '/iclock/cdata') {
-    try {
-      if (table === 'ATTLOG' && rawBody.trim()) {
-        const result = await syncRawAttlogToSupabase(rawBody, sn);
-        console.log(`[SUPABASE SYNCED] SN=${sn} -> Saved ${result.addedCount} punch(es)`);
-        res.writeHead(200, { 'Content-Type': 'text/plain' });
-        res.end(upstreamReply?.text || `OK: ${result.parsedCount || 1}`);
-        return;
+    if (table === 'ATTLOG' && rawBody.trim()) {
+      if (vercelReply?.ok) {
+        console.log(`[DUAL-SYNCED] SN=${sn} -> BioTime=${biotimeReply?.status ?? 'ERR'} | Vercel=${vercelReply.status}`);
+      } else {
+        try {
+          const result = await syncRawAttlogToSupabase(rawBody, sn);
+          console.log(`[SUPABASE FALLBACK SYNCED] SN=${sn} -> Saved ${result.addedCount} punch(es) (BioTime=${biotimeReply?.status ?? 'ERR'})`);
+        } catch (err) {
+          console.error('[SUPABASE FALLBACK ERROR]', err.message);
+        }
       }
       res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end(upstreamReply?.text || 'OK');
-    } catch (err) {
-      console.error('[SUPABASE SYNC ERROR]', err.message);
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end(upstreamReply?.text || 'OK');
+      res.end((biotimeReply?.ok && biotimeReply.text) ? biotimeReply.text : (vercelReply?.text || 'OK: 1'));
+      return;
     }
+
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end((biotimeReply?.ok && biotimeReply.text) ? biotimeReply.text : 'OK');
     return;
   }
 
-  // 3. ZKTeco Command Poll & Ack (returns upstream ZKTeco software commands like Upload User/Finger!)
-  if (urlObj.pathname === '/iclock/getrequest' || urlObj.pathname === '/iclock/devicecmd') {
+  // 3. ZKTeco Command Poll, Ack & Registry (preserves BioTime commands without disconnects)
+  if (urlObj.pathname.startsWith('/iclock/')) {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end(upstreamReply?.text || 'OK');
+    res.end((biotimeReply?.ok && biotimeReply.text) ? biotimeReply.text : 'OK');
     return;
   }
 
@@ -303,9 +328,10 @@ server.on('error', async (err) => {
 
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
   console.log('==================================================================');
-  console.log(`Charu HCM ZKTeco Dual-Relay Bridge Active on port ${LISTEN_PORT}`);
-  console.log(`  - Direct Supabase Cloud : ${SUPABASE_URL}`);
-  console.log(`  - Upstream ZKTeco Host  : ${UPSTREAM_ZK_URL || 'Disabled'} (keeps 192.168.1.201 sync alive)`);
-  console.log(`  - Bridge Secret Active  : ${BRIDGE_SECRET ? 'YES' : 'NO (Open LAN)'}`);
+  console.log(`Charu HCM ZKTeco Dual-Relay Bridge Active on 0.0.0.0:${LISTEN_PORT}`);
+  console.log(`  - Destination 1 (BioTime)  : ${UPSTREAM_ZK_URL || 'Disabled'}`);
+  console.log(`  - Destination 2 (Vercel)   : ${VERCEL_ADMS_URL || 'Disabled'}`);
+  console.log(`  - Direct Supabase Fallback : ${SUPABASE_URL}`);
+  console.log(`  - Bridge Secret Active     : ${BRIDGE_SECRET ? 'YES' : 'NO (Open LAN)'}`);
   console.log('==================================================================');
 });
