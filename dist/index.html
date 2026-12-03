@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <script>
+      // Auto-reload to latest bundle when deployment changes
+      window.addEventListener('vite:preloadError', function(e) {
+        e.preventDefault();
+        window.location.reload(true);
+      });
+      window.addEventListener('error', function(e) {
+        var t = e.target;
+        if (t && (t.tagName === 'LINK' || t.tagName === 'SCRIPT')) {
+          var u = t.src || t.href || '';
+          if (u.indexOf('/assets/') !== -1 && !sessionStorage.getItem('charu_reload_attempt')) {
+            sessionStorage.setItem('charu_reload_attempt', '1');
+            window.location.reload(true);
+          }
+        }
+      }, true);
+    </script>
+    <title>Charu HCM — Stylish Living</title>
+    <link rel="icon" type="image/png" href="./assets/charu-default-avatar.png" />
+    <meta name="description" content="Comprehensive Human Capital Management (HCM) platform for Charu Ceramic Industries Ltd featuring real-time attendance, leave workflows, overtime, interactive 64-district workforce map, and analytics dashboards." />
+    <meta property="og:title" content="Charu HCM — Stylish Living" />
+    <meta property="og:description" content="Comprehensive Human Capital Management (HCM) platform for Charu Ceramic Industries Ltd featuring real-time attendance, leave workflows, overtime, interactive 64-district workforce map, and analytics dashboards." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800;900&family=Noto+Sans+Bengali:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <script type="module" crossorigin src="./assets/index-Daju8erd.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-StW3n9nA.css">
+  </head>
+  <body class="bg-[#FBF6F2] text-[#2A1A1B] antialiased selection:bg-[#EC1C24] selection:text-white">
+    <div id="root"></div>
+  </body>
+</html>
+
