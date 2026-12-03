@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 /**
- * Charu Ceramic Industries Ltd — ZKTeco Direct LAN-to-Supabase ADMS Bridge
+ * Charu Ceramic Industries Ltd — ZKTeco Dual-Relay & Direct Supabase Bridge
  * =========================================================================
- * Zero BioTime / Zero external dependencies. Pushes directly to Supabase!
+ * Pre-configured for your Factory Setup:
  *   - Machine Ethernet IP   : 192.168.3.205 (Subnet 255.255.255.0, Gateway 192.168.3.1)
- *   - Local ADMS Listen     : Port 443 (HTTP, zero TLS issues)
+ *   - Built-in ZKTeco Host  : http://192.168.1.201:8580 (Keeps Emp ID/Name upload & 3-machine finger sync alive!)
+ *   - Local ADMS Listen     : Port 8580 (HTTP, zero TLS issues)
  *   - Direct Cloud Sync     : Supabase (https://xalokzyyktudlcruiqmi.supabase.co)
  *   - Cloudflare App URL    : https://charuhr.pages.dev
  *
  * HOW TO RUN ON FACTORY WINDOWS/LINUX PC (Node.js v18+ required):
  *   1. Put this file (zkteco-charu-bridge.mjs) in a folder (or alongside .env).
- *   2. On ZKTeco machine -> Cloud Server Settings:
- *        Server Mode        : ADMS
- *        Enable Domain Name : OFF
- *        Server Address     : <THIS_PC_LOCAL_IP>
- *        Server Port        : 443
- *   3. Double-click "start-charu-bridge.bat" OR run in terminal:
+ *   2. Double-click "start-charu-bridge.bat" OR run in terminal:
  *        node zkteco-charu-bridge.mjs
+ *   3. Optional environment variables (in .env or PowerShell):
+ *        LOCAL_ADMS_PORT=8580
+ *        UPSTREAM_ZK_URL=http://192.168.1.201:8580   (set to "" to disable forwarding to ZKTeco software)
+ *        ZKTECO_BRIDGE_SECRET=                      (optional secret token if you enabled one)
  */
 
 import http from 'node:http';
@@ -36,9 +36,10 @@ try {
   }
 } catch {}
 
-const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 443);
+const LISTEN_PORT = Number(process.env.LOCAL_ADMS_PORT || 8580);
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://xalokzyyktudlcruiqmi.supabase.co').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_SLP5jQhE39TLGcUDvu2Y2w_Bv0aETOT';
+const UPSTREAM_ZK_URL = (process.env.UPSTREAM_ZK_URL ?? 'http://192.168.1.201:8580').replace(/\/+$/, '');
 const CLOUD_URL = (process.env.CHARU_CLOUD_URL || 'https://charuhr.pages.dev').replace(/\/+$/, '');
 const BRIDGE_SECRET = process.env.ZKTECO_BRIDGE_SECRET || '';
 
@@ -198,6 +199,24 @@ async function syncRawAttlogToSupabase(rawBody, sn) {
   return { parsedCount: lines.length, addedCount: savedCount };
 }
 
+async function forwardToUpstreamZkteco(req, rawBody) {
+  if (!UPSTREAM_ZK_URL) return null;
+  try {
+    const targetUrl = `${UPSTREAM_ZK_URL}${req.url}`;
+    const upstreamRes = await fetch(targetUrl, {
+      method: req.method,
+      headers: { 'Content-Type': req.headers['content-type'] || 'text/plain' },
+      body: req.method === 'POST' ? rawBody : undefined,
+      signal: AbortSignal.timeout(4000),
+    });
+    const text = await upstreamRes.text();
+    return { status: upstreamRes.status, text };
+  } catch (err) {
+    console.warn(`[UPSTREAM WARN] Could not reach ${UPSTREAM_ZK_URL}: ${err.message}`);
+    return null;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const sn = urlObj.searchParams.get('SN') || 'ZK-FACTORY-01';
@@ -211,15 +230,14 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  // Optional dual-mirror to internal ZKTeco software (e.g. 192.168.1.201) so Emp/Finger sync works!
+  const upstreamReply = await forwardToUpstreamZkteco(req, rawBody);
+
   // 1. ZKTeco ADMS Handshake
   if (req.method === 'GET' && urlObj.pathname === '/iclock/cdata') {
     console.log(`[HEARTBEAT] ZKTeco SN=${sn} from ${req.socket.remoteAddress}`);
-    sbFetch(`zkteco_devices?serial_number=eq.${encodeURIComponent(sn)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
-    }).catch(() => {});
     res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end([
+    res.end(upstreamReply?.text || [
       `GET OPTION FROM: ${sn}`,
       'ATTLOGStamp=0',
       'OPERLOGStamp=9999',
@@ -240,41 +258,37 @@ const server = http.createServer(async (req, res) => {
     try {
       if (table === 'ATTLOG' && rawBody.trim()) {
         const result = await syncRawAttlogToSupabase(rawBody, sn);
-        sbFetch(`zkteco_devices?serial_number=eq.${encodeURIComponent(sn)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: 'online', last_heartbeat_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
-        }).catch(() => {});
         console.log(`[SUPABASE SYNCED] SN=${sn} -> Saved ${result.addedCount} punch(es)`);
         res.writeHead(200, { 'Content-Type': 'text/plain' });
-        res.end(`OK: ${result.parsedCount || 1}`);
+        res.end(upstreamReply?.text || `OK: ${result.parsedCount || 1}`);
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('OK');
+      res.end(upstreamReply?.text || 'OK');
     } catch (err) {
       console.error('[SUPABASE SYNC ERROR]', err.message);
       res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.end('OK');
+      res.end(upstreamReply?.text || 'OK');
     }
     return;
   }
 
-  // 3. ZKTeco Command Poll & Ack
+  // 3. ZKTeco Command Poll & Ack (returns upstream ZKTeco software commands like Upload User/Finger!)
   if (urlObj.pathname === '/iclock/getrequest' || urlObj.pathname === '/iclock/devicecmd') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('OK');
+    res.end(upstreamReply?.text || 'OK');
     return;
   }
 
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Charu HCM ZKTeco Direct LAN-to-Supabase Bridge Active');
+  res.end('Charu HCM ZKTeco Dual-Relay Bridge Active');
 });
 
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
   console.log('==================================================================');
-  console.log(`Charu HCM ZKTeco ADMS Bridge Active on port ${LISTEN_PORT}`);
+  console.log(`Charu HCM ZKTeco Dual-Relay Bridge Active on port ${LISTEN_PORT}`);
   console.log(`  - Direct Supabase Cloud : ${SUPABASE_URL}`);
-  console.log(`  - Cloudflare Portal     : ${CLOUD_URL}`);
+  console.log(`  - Upstream ZKTeco Host  : ${UPSTREAM_ZK_URL || 'Disabled'} (keeps 192.168.1.201 sync alive)`);
   console.log(`  - Bridge Secret Active  : ${BRIDGE_SECRET ? 'YES' : 'NO (Open LAN)'}`);
   console.log('==================================================================');
 });
