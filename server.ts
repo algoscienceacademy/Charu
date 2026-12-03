@@ -25,6 +25,7 @@ import {
   decodeBangladeshNidStructure,
 } from './src/utils/onboardingRules';
 import { BANGLADESH_DISTRICTS, BANGLADESH_DIVISIONS } from './src/data/districts';
+import { syncFromBiotimeEdge } from './src/utils/supabaseEdgeAdms';
 import {
   DEFAULT_USER_ZKTECO_CONFIG,
   ZktecoDeviceConfig,
@@ -1662,6 +1663,28 @@ Return JSON matching the schema.
       res.json({ ok: true, results });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'TCP sync failed' });
+    }
+  });
+
+  // Login to BioTime (e.g. http://192.168.1.201:8580) with username/password and sync punches
+  app.post('/api/zkteco/biotime-sync', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await syncFromBiotimeEdge(
+        {
+          SUPABASE_URL: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
+          SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY,
+        },
+        {
+          serverUrl: body.serverUrl || 'http://192.168.1.201:8580',
+          username: body.username || '',
+          password: body.password || '',
+          hoursBack: body.hoursBack,
+        }
+      );
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, message: err?.message || 'BioTime sync failed', syncedCount: 0, terminalCount: 0 });
     }
   });
 

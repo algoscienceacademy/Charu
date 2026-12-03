@@ -97,6 +97,14 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
   const [newTermName, setNewTermName] = useState('');
   const [showAddTerminal, setShowAddTerminal] = useState(false);
 
+  // BioTime 192.168.1.201:8580 Login & Sync State
+  const [biotimeUrl, setBiotimeUrl] = useState('http://192.168.1.201:8580');
+  const [biotimeUsername, setBiotimeUsername] = useState('');
+  const [biotimePassword, setBiotimePassword] = useState('');
+  const [biotimeSyncing, setBiotimeSyncing] = useState(false);
+  const [biotimeAutoSync, setBiotimeAutoSync] = useState(false);
+  const [biotimeLastStatus, setBiotimeLastStatus] = useState<string | null>(null);
+
   const loadSupabaseDevices = useCallback(async () => {
     const [list, savedCfg] = await Promise.all([
       fetchZktecoDevices(),
@@ -110,6 +118,60 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
       }));
     }
   }, []);
+
+  const handleBiotimeSync = useCallback(async (silent = false) => {
+    if (!biotimeUsername.trim() || !biotimePassword) {
+      if (!silent) {
+        setBannerMsg({
+          type: 'error',
+          text: locale === 'bn'
+            ? 'BioTime Username এবং Password দিন।'
+            : 'Please enter BioTime Username and Password.',
+        });
+      }
+      return;
+    }
+    setBiotimeSyncing(true);
+    try {
+      const res = await fetch('/api/zkteco/biotime-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverUrl: biotimeUrl.trim() || 'http://192.168.1.201:8580',
+          username: biotimeUsername.trim(),
+          password: biotimePassword,
+          hoursBack: 24,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) {
+        const msg = locale === 'bn'
+          ? `BioTime কানেক্টেড! ${data.syncedCount || 0}টি পাঞ্চ ও ${data.terminalCount || 0}টি মেশিন সিঙ্ক হয়েছে।`
+          : `BioTime connected! Synced ${data.syncedCount || 0} punch(es) across ${data.terminalCount || 0} terminal(s).`;
+        setBiotimeLastStatus(msg);
+        if (!silent) setBannerMsg({ type: 'success', text: msg });
+        loadSupabaseDevices();
+      } else {
+        const errMsg = data?.message || data?.error || 'BioTime login/sync failed';
+        setBiotimeLastStatus(errMsg);
+        if (!silent) setBannerMsg({ type: 'error', text: errMsg });
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || 'Cannot reach BioTime sync API';
+      setBiotimeLastStatus(errMsg);
+      if (!silent) setBannerMsg({ type: 'error', text: errMsg });
+    } finally {
+      setBiotimeSyncing(false);
+    }
+  }, [biotimeUrl, biotimeUsername, biotimePassword, locale, loadSupabaseDevices]);
+
+  useEffect(() => {
+    if (!biotimeAutoSync || !biotimeUsername.trim() || !biotimePassword) return;
+    const timer = setInterval(() => {
+      handleBiotimeSync(true);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [biotimeAutoSync, biotimeUsername, biotimePassword, handleBiotimeSync]);
 
   const fetchStatus = useCallback(async (syncForm = false) => {
     try {
@@ -723,6 +785,79 @@ export const ZktecoDevicePanel: React.FC<ZktecoDevicePanelProps> = ({
           <span>{bannerMsg.text}</span>
         </div>
       )}
+
+      {/* BIOTIME LOGIN & DIRECT SYNC (192.168.1.201:8580 — NO MACHINE SETTINGS CHANGE NEEDED) */}
+      <div className="bg-white rounded-3xl border-2 border-[#EC1C24]/40 p-6 shadow-md space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDE4DC] pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#EC1C24] text-white flex items-center justify-center">
+              <Server className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-black text-[#1E1314]">
+                {locale === 'bn'
+                  ? 'BioTime লগইন দিয়ে সরাসরি কানেক্ট (192.168.1.201:8580)'
+                  : 'Connect Directly via BioTime Login (192.168.1.201:8580)'}
+              </h3>
+              <p className="text-xs font-bold text-[#5E4D4E]">
+                {locale === 'bn'
+                  ? 'মেশিনে কোনো সেটিং না বদলেই আপনার BioTime Username ও Password দিয়ে সরাসরি হাজিরা সিঙ্ক করুন'
+                  : 'Sync punches using your BioTime Username & Password without changing any machine settings'}
+              </p>
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FBF6F2] border border-[#E6DCD2] text-xs font-extrabold text-[#1E1314] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={biotimeAutoSync}
+              onChange={(e) => setBiotimeAutoSync(e.target.checked)}
+              className="accent-[#EC1C24] w-4 h-4"
+            />
+            {locale === 'bn' ? 'প্রতি ৩০ সেকেন্ডে অটো-সিঙ্ক' : 'Auto-sync every 30s'}
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <input
+            type="text"
+            value={biotimeUrl}
+            onChange={(e) => setBiotimeUrl(e.target.value)}
+            placeholder="http://192.168.1.201:8580"
+            className="px-3.5 py-2.5 rounded-xl border border-[#D9CEC5] bg-[#FBF6F2] text-sm font-bold text-[#1E1314] focus:outline-none focus:border-[#EC1C24]"
+          />
+          <input
+            type="text"
+            value={biotimeUsername}
+            onChange={(e) => setBiotimeUsername(e.target.value)}
+            placeholder={locale === 'bn' ? 'BioTime Username' : 'BioTime Username'}
+            className="px-3.5 py-2.5 rounded-xl border border-[#D9CEC5] bg-[#FBF6F2] text-sm font-bold text-[#1E1314] focus:outline-none focus:border-[#EC1C24]"
+          />
+          <input
+            type="password"
+            value={biotimePassword}
+            onChange={(e) => setBiotimePassword(e.target.value)}
+            placeholder={locale === 'bn' ? 'BioTime Password' : 'BioTime Password'}
+            className="px-3.5 py-2.5 rounded-xl border border-[#D9CEC5] bg-[#FBF6F2] text-sm font-bold text-[#1E1314] focus:outline-none focus:border-[#EC1C24]"
+          />
+          <button
+            type="button"
+            disabled={biotimeSyncing}
+            onClick={() => handleBiotimeSync(false)}
+            className="px-4 py-2.5 rounded-xl bg-[#EC1C24] hover:bg-[#c8151c] disabled:opacity-60 text-white text-sm font-black flex items-center justify-center gap-2 transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${biotimeSyncing ? 'animate-spin' : ''}`} />
+            {biotimeSyncing
+              ? (locale === 'bn' ? 'সিঙ্ক হচ্ছে...' : 'Syncing...')
+              : (locale === 'bn' ? 'লগইন ও সিঙ্ক করুন' : 'Connect & Sync Now')}
+          </button>
+        </div>
+
+        {biotimeLastStatus && (
+          <div className="text-xs font-bold text-[#5E4D4E] bg-[#FBF6F2] border border-[#E6DCD2] rounded-xl px-3.5 py-2">
+            {biotimeLastStatus}
+          </div>
+        )}
+      </div>
 
       {/* 2 CONNECTION METHODS SIDE BY SIDE */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

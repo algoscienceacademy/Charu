@@ -249,3 +249,157 @@ export async function ingestAdmsAttlogEdge(
   await recordDeviceHeartbeatEdge(env, sn);
   return parsedCount;
 }
+
+export interface BiotimeSyncRequest {
+  serverUrl?: string;
+  username: string;
+  password: string;
+  hoursBack?: number;
+}
+
+export interface BiotimeSyncResult {
+  ok: boolean;
+  message: string;
+  syncedCount: number;
+  terminalCount: number;
+  terminals?: Array<{ sn: string; alias?: string; ip?: string }>;
+  error?: string;
+}
+
+function formatDhakaDateTime(date: Date): string {
+  const dhaka = new Date(date.getTime() + 6 * 60 * 60 * 1000);
+  return dhaka.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+async function authenticateBiotime(
+  baseUrl: string,
+  username: string,
+  password: string
+): Promise<{ authHeader?: string; error?: string }> {
+  const attempts: Array<{ path: string; prefix: string }> = [
+    { path: '/jwt-api-token-auth/', prefix: 'JWT' },
+    { path: '/api-token-auth/', prefix: 'Token' },
+  ];
+  let lastError = 'Authentication failed';
+
+  for (const attempt of attempts) {
+    try {
+      const res = await fetch(`${baseUrl}${attempt.path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+        signal: AbortSignal.timeout(7000),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (res.ok && data?.token) {
+        return { authHeader: `${attempt.prefix} ${data.token}` };
+      }
+      lastError = data?.non_field_errors?.[0] || data?.detail || `HTTP ${res.status}`;
+    } catch (err: any) {
+      lastError = err?.message || 'Cannot reach BioTime server';
+    }
+  }
+  return { error: lastError };
+}
+
+/**
+ * Logs into ZKTeco BioTime (e.g. http://192.168.1.201:8580) using username & password,
+ * fetches recent attendance transactions, and ingests them into Supabase via `ingestAdmsAttlogEdge`.
+ */
+export async function syncFromBiotimeEdge(
+  env: EdgeEnv | undefined,
+  req: BiotimeSyncRequest
+): Promise<BiotimeSyncResult> {
+  const baseUrl = String(req.serverUrl || 'http://192.168.1.201:8580').trim().replace(/\/+$/, '');
+  const username = String(req.username || '').trim();
+  const password = String(req.password || '');
+  const hoursBack = Math.max(1, Math.min(720, Number(req.hoursBack || 24)));
+
+  if (!username || !password) {
+    return {
+      ok: false,
+      message: 'BioTime username and password are required.',
+      syncedCount: 0,
+      terminalCount: 0,
+      error: 'Missing credentials',
+    };
+  }
+
+  const auth = await authenticateBiotime(baseUrl, username, password);
+  if (!auth.authHeader) {
+    return {
+      ok: false,
+      message: `BioTime login failed (${baseUrl}): ${auth.error}`,
+      syncedCount: 0,
+      terminalCount: 0,
+      error: auth.error,
+    };
+  }
+
+  const now = new Date();
+  const start = new Date(now.getTime() - hoursBack * 60 * 60 * 1000);
+  const startTime = formatDhakaDateTime(start);
+  const endTime = formatDhakaDateTime(new Date(now.getTime() + 60 * 60 * 1000));
+
+  const txUrl = `${baseUrl}/iclock/api/transactions/?start_time=${encodeURIComponent(startTime)}&end_time=${encodeURIComponent(endTime)}&page_size=200`;
+  const txRes = await fetch(txUrl, {
+    headers: { Authorization: auth.authHeader },
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!txRes.ok) {
+    const errText = await txRes.text().catch(() => '');
+    return {
+      ok: false,
+      message: `BioTime transactions API failed (HTTP ${txRes.status})`,
+      syncedCount: 0,
+      terminalCount: 0,
+      error: errText.slice(0, 200) || `HTTP ${txRes.status}`,
+    };
+  }
+
+  const txJson: any = await txRes.json().catch(() => ({}));
+  const rows: any[] = Array.isArray(txJson?.data) ? txJson.data : Array.isArray(txJson?.results) ? txJson.results : [];
+
+  const grouped = new Map<string, string[]>();
+  for (const row of rows) {
+    const pin = String(row.emp_code || row.emp || '').trim();
+    const punchTime = String(row.punch_time || '').trim();
+    const status = Number.isFinite(Number(row.punch_state)) ? Number(row.punch_state) : 0;
+    const sn = sanitizeSn(row.terminal_sn || 'BIOTIME-201');
+    if (!pin || !punchTime) continue;
+    const list = grouped.get(sn) || [];
+    list.push(`${pin}\t${punchTime}\t${status}`);
+    grouped.set(sn, list);
+  }
+
+  let syncedCount = 0;
+  for (const [sn, lines] of grouped.entries()) {
+    syncedCount += await ingestAdmsAttlogEdge(env, lines.join('\n'), sn, 'BIOTIME_API_SYNC');
+  }
+
+  const terminals: Array<{ sn: string; alias?: string; ip?: string }> = [];
+  try {
+    const termRes = await fetch(`${baseUrl}/iclock/api/terminals/?page_size=50`, {
+      headers: { Authorization: auth.authHeader },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (termRes.ok) {
+      const termJson: any = await termRes.json().catch(() => ({}));
+      const tRows: any[] = Array.isArray(termJson?.data) ? termJson.data : Array.isArray(termJson?.results) ? termJson.results : [];
+      for (const t of tRows) {
+        const sn = sanitizeSn(t.sn || t.terminal_sn);
+        terminals.push({ sn, alias: t.alias || undefined, ip: t.ip_address || undefined });
+        await recordDeviceHeartbeatEdge(env, sn);
+      }
+    }
+  } catch {}
+
+  return {
+    ok: true,
+    message: `Synced ${syncedCount} punch(es) from BioTime (${baseUrl}).`,
+    syncedCount,
+    terminalCount: terminals.length || grouped.size,
+    terminals,
+  };
+}
